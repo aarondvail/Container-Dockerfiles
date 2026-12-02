@@ -83,7 +83,8 @@ def cmd_list(args):
             continue
         n += 1
         size += r["size"]
-        print(f"{media.CAT_NAMES[r['category']]:<11} {r['size']/1e9:7.2f} GB  {r['release']}")
+        what = "season" if r["unit"] == "season" else f"{r['files']} file" + ("s" if r["files"] != 1 else "")
+        print(f"{media.CAT_NAMES[r['category']]:<11} {r['size']/1e9:7.2f} GB  {what:<9} {r['release']}")
     print(f"-- {n} torrent(s), {size/1e12:.2f} TB")
 
 
