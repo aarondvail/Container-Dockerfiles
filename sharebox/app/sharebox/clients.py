@@ -74,12 +74,15 @@ class QBit:
         r = self._req("GET", "/api/v2/torrents/info", params={"category": config.QBIT_CATEGORY})
         return {t["hash"].lower() for t in r.json()}
 
-    def add(self, blob, savepath, name):
+    def add(self, blob, savepath, name, layout="Original"):
+        """layout: Original for single-file torrents; NoSubfolder for multi-file
+        ones, so the torrent's files map straight onto savepath (the media
+        folder) without the torrent-name folder in between."""
         r = self._req("POST", "/api/v2/torrents/add",
                       files={"torrents": (f"{name}.torrent", blob, "application/x-bittorrent")},
                       data={"savepath": savepath, "category": config.QBIT_CATEGORY,
                             "skip_checking": "true", "paused": "false", "stopped": "false",
-                            "autoTMM": "false", "contentLayout": "Original"})
+                            "autoTMM": "false", "contentLayout": layout})
         if r.text.strip() not in ("Ok.", ""):
             raise RuntimeError(f"qBittorrent refused torrent: {r.text[:120]}")
 
