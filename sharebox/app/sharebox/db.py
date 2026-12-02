@@ -29,10 +29,38 @@ CREATE TABLE IF NOT EXISTS torrents (
     size       INTEGER NOT NULL,
     mtime      REAL NOT NULL,
     added      INTEGER NOT NULL,
-    torrent    BLOB NOT NULL
+    torrent    BLOB NOT NULL,
+    unit       TEXT NOT NULL DEFAULT 'item',     -- item (episode/movie) | season
+    files      INTEGER NOT NULL DEFAULT 1,       -- number of files in the torrent
+    fingerprint TEXT,                            -- hash of (file, size, mtime) list
+    savepath   TEXT,                             -- qBittorrent save path
+    layout     TEXT NOT NULL DEFAULT 'Original'  -- qBittorrent contentLayout
 );
 CREATE INDEX IF NOT EXISTS torrents_added ON torrents(added DESC);
 """
+
+# Columns added after the first release: added in place to existing databases.
+# Old rows keep fingerprint NULL; the watcher fills it in without re-hashing
+# when the torrent is unchanged (a video with no sidecars).
+MIGRATIONS = [
+    ("unit", "TEXT NOT NULL DEFAULT 'item'"),
+    ("files", "INTEGER NOT NULL DEFAULT 1"),
+    ("fingerprint", "TEXT"),
+    ("savepath", "TEXT"),
+    ("layout", "TEXT NOT NULL DEFAULT 'Original'"),
+]
+
+
+def _migrate(conn):
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(torrents)")}
+    for name, decl in MIGRATIONS:
+        if name not in cols:
+            try:
+                with conn:
+                    conn.execute(f"ALTER TABLE torrents ADD COLUMN {name} {decl}")
+            except sqlite3.OperationalError as e:   # another process got there first
+                if "duplicate column" not in str(e):
+                    raise
 
 
 def connect():
@@ -42,6 +70,7 @@ def connect():
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=30000")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
 
 

@@ -98,6 +98,18 @@
 #    MIN_SIZE_MB=20        smaller files ignored; "sample"/"-trailer" ignored
 #    HASH_THREADS=2        CPU threads used for hashing
 #    VIDEO_EXTS            mkv,mp4,avi,m4v,ts,webm,mov,wmv
+#    INCLUDE_SIDECARS=true episode/movie torrents also carry the nfo/srt/jpg
+#                          files named after the video; a movie alone in its own
+#                          folder gets the whole folder. false = video only.
+#    SEASON_PACKS=true     also one torrent per TV season folder
+#    SEASON_MIN_EPISODES=2 fewer episodes in a folder = no season pack
+#    SEASON_SETTLE_SECONDS=86400
+#                          a season folder must be unchanged this long before
+#                          its pack is built/rebuilt (airing seasons and late
+#                          subtitles don't trigger a re-hash every scan)
+#    EXTRAS_DIRS           extras,featurettes,behind the scenes,deleted scenes,
+#                          interviews,scenes,shorts,trailers,other,subs
+#                          videos in these folders aren't shared on their own
 #    QBIT_URL, TRACKER_API_URL, TRACKER_HTTP_URL, SEEDER_ANNOUNCE_BASE
 #                          internal URLs (defaults match compose.yaml)
 #    QBIT_USER/QBIT_PASS   only if you turn off the qBittorrent auth bypass
@@ -106,13 +118,34 @@
 #
 #  HOW TORRENTS ARE BUILT
 #  ----------------------
-#  - One single-file torrent per video file, private flag set (BEP 27), so
-#    clients use only your tracker: no DHT, PeX or LSD leaks.
+#  - Every torrent is private (BEP 27), so clients use only your tracker:
+#    no DHT, PeX or LSD leaks.
+#  - Episode / movie torrent: the video plus the files named after it
+#    (Show.S01E02.nfo, .en.srt, .en.forced.srt, -thumb.jpg ...). A movie that
+#    is alone in its own folder gets everything in that folder: poster,
+#    fanart, movie.nfo, Subs/, Featurettes/. A video with nothing next to it
+#    stays a plain single-file torrent.
+#  - Season pack (TV): everything in a season folder - all episodes, their
+#    sidecars and the folder's own art/nfo. Title "Show S01 1080p" (resolution
+#    only if every episode shares it), so Sonarr treats it as a season pack;
+#    it shows up in season searches, not episode searches.
+#  - Junk is never included: Thumbs.db, desktop.ini, dot-files, *.part,
+#    @eaDir and #recycle folders.
+#  - Multi-file torrents are named after the release (that's the folder your
+#    friend gets) and qBittorrent seeds them straight from your media folder
+#    (contentLayout NoSubfolder) - nothing is copied or moved.
 #  - Release title = the file name. If the file name lacks the show name
 #    (e.g. "S01E02 - Pilot.mkv"), it's taken from the folder: "Show - S01E02...".
 #  - Categories: TV 5030/5040/5045 (SD/HD/UHD), Movies 2030/2040/2045.
-#  - Hashing reads the whole file once. A large existing library takes a
-#    while on first start (roughly disk-read speed); progress is in the logs.
+#  - Any file added, removed or changed in a torrent means a new torrent
+#    (new infohash) once things settle: e.g. Bazarr adding a subtitle re-hashes
+#    that episode after SETTLE_SECONDS and its season pack after
+#    SEASON_SETTLE_SECONDS. A season pack that only GAINED files keeps seeding
+#    until then; one whose files were replaced/deleted is dropped right away.
+#  - Hashing reads every file once. Season packs mean the TV library is read
+#    twice (episodes + packs), so the first start after enabling them takes
+#    a while; progress is in the logs. Indexes from before sidecars are
+#    upgraded in place: videos with nothing next to them keep their torrent.
 #
 #  SAFETY / CAVEATS
 #  ----------------
