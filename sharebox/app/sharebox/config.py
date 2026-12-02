@@ -61,6 +61,30 @@ VIDEO_EXTS = tuple(
     for e in _env("VIDEO_EXTS", "mkv,mp4,avi,m4v,ts,webm,mov,wmv").split(",")
 )
 
+# What goes into a torrent besides the video
+#  INCLUDE_SIDECARS: episode/movie torrents also carry the files named after the
+#    video (Show.S01E02.nfo, Show.S01E02.en.srt, Show.S01E02-thumb.jpg). A movie
+#    alone in its own folder gets the whole folder (poster, fanart, Subs/, extras).
+INCLUDE_SIDECARS = _bool("INCLUDE_SIDECARS", True)
+#  SEASON_PACKS: one extra torrent per TV season folder with everything in it
+SEASON_PACKS = _bool("SEASON_PACKS", True)
+SEASON_MIN_EPISODES = int(_env("SEASON_MIN_EPISODES", "2"))
+#  A season folder must be unchanged this long before its pack is (re)built, so
+#  a season that's still airing or getting subtitles isn't re-hashed every scan.
+SEASON_SETTLE_SECONDS = int(_env("SEASON_SETTLE_SECONDS", "86400"))
+# Never shared or put in a torrent
+JUNK_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
+JUNK_EXTS = (".part", ".!qb", ".tmp", ".partial", ".crdownload")
+SKIP_DIRS = {"@eadir", "#recycle", "$recycle.bin", ".trash", "lost+found"}
+# Plex/Jellyfin extras folders: their videos aren't shared as movies/episodes of
+# their own (they ride along in the movie's folder torrent instead)
+EXTRAS_DIRS = {
+    d.strip().lower() for d in _env(
+        "EXTRAS_DIRS",
+        "extras,featurettes,behind the scenes,deleted scenes,interviews,scenes,shorts,trailers,other,subs",
+    ).split(",") if d.strip()
+}
+
 # qBittorrent config seeding (sharebox init-qbit)
 QBIT_CONFIG_DIR = _env("QBIT_CONFIG_DIR", "/qbit-config")
 QBIT_WEBUI_USER = _env("QBIT_WEBUI_USER", "admin")
