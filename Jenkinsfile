@@ -2,6 +2,9 @@
 // Add a branch name here to move it (e.g. 'incrediblepbx').
 def NEXUS_BRANCHES = ['sharebox']
 
+// Branches versioned by build date (yyyyMMdd) instead of an upstream release.
+def DATE_VERSION_BRANCHES = ['dnsmasq', 'ots-ot-bridge', 'sharebox', 'youtube-dl']
+
 pipeline {
     environment {
         registry = "aarondvail/$BRANCH_NAME"
@@ -10,7 +13,7 @@ pipeline {
         nexusCredential = 'Nexus_Integration'
         dockerImage = ''
     }
-    agent any
+    agent { label 'built-in' }      // only the Jenkins controller's built-in node
     //triggers {
     //    cron('0 2 * * 3')
     //}
@@ -37,6 +40,9 @@ pipeline {
                 script {
                     // The VERSION_NUMBER text box still wins when it's filled in
                     env.IMAGE_VERSION = (params.VERSION_NUMBER ?: '').trim()
+                    if (!env.IMAGE_VERSION && DATE_VERSION_BRANCHES.contains(BRANCH_NAME.toLowerCase())) {
+                        env.IMAGE_VERSION = sh(returnStdout: true, script: 'date +%Y%m%d').trim()
+                    }
                     if (!env.IMAGE_VERSION) {
                         switch (BRANCH_NAME.toLowerCase()) {
                             case 'minecraftbedrock':
@@ -71,6 +77,21 @@ pipeline {
                                 env.IMAGE_VERSION = sh(returnStdout: true,
                                     script: "grep -oP '^ARG COMPANION_VERSION=\\K[^\\s]+' bitfocus-companion.dockerfile | head -1").trim()
                                 break
+                            case 'calibre-server':
+                                // Latest calibre release; passed to the installer below so the image matches
+                                env.IMAGE_VERSION = sh(returnStdout: true, script: '''
+                                    curl -fsS --max-time 30 https://code.calibre-ebook.com/latest 2>/dev/null \
+                                      || git ls-remote --tags --refs https://github.com/kovidgoyal/calibre.git 'v*' \
+                                           | sed 's#.*/v##' | grep -E '^[0-9]+\\.[0-9]+\\.[0-9]+$' | sort -V | tail -1 || true
+                                ''').trim()
+                                break
+                            case 'opentakserver':
+                                // Latest opentakserver release on PyPI (what pip installs in the dockerfile)
+                                env.IMAGE_VERSION = sh(returnStdout: true, script: '''
+                                    curl -fsS --max-time 30 https://pypi.org/pypi/opentakserver/json \
+                                      | grep -oE '"version": *"[^"]+"' | head -1 | sed -E 's/.*"([^"]+)"$/\\1/' || true
+                                ''').trim()
+                                break
                             default:
                                 // Optional convention for any other image: put
                                 //   ARG IMAGE_VERSION=<version>
@@ -93,7 +114,10 @@ pipeline {
                 script {
                     def dockerfile = "${BRANCH_NAME}.dockerfile"
                     // Docker Hub repository names must be lowercase (branch OpenTAKServer -> aarondvail/opentakserver)
-                    def image = registry.toLowerCase()
+                    def toNexus = NEXUS_BRANCHES.contains(BRANCH_NAME.toLowerCase())
+                    def image = toNexus ? "${nexusRegistry}/${BRANCH_NAME}".toLowerCase() : registry.toLowerCase()
+                    def pushUrl  = toNexus ? "https://${nexusRegistry}" : ''      // '' = Docker Hub
+                    def pushCred = toNexus ? nexusCredential : registryCredential
                     echo "${image}:${env.IMAGE_VERSION} - ${dockerfile}"
                     if (dockerfile == "minecraftbedrock.dockerfile"){
                         // Download from Mojang and archive the zip in Nexus; fall back to Nexus
@@ -121,13 +145,15 @@ pipeline {
                             '''
                         }
                     }
-                    docker.withRegistry( '', registryCredential ) {
+                    docker.withRegistry( pushUrl, pushCred ) {
                         sh "docker run --rm --privileged docker/binfmt:820fdd95a9972a5308930a2bdfb8573dd4447ad3"
                         sh "docker buildx prune -f"
                         sh "docker buildx inspect mybuilder >/dev/null 2>&1 || docker buildx create --name mybuilder"
                         sh "docker buildx use mybuilder"
                         // One build, two tags: the version and latest
-                        sh "docker buildx build --build-arg VERSION_NUMBER=${env.IMAGE_VERSION} --platform=linux/amd64 --tag ${image}:${env.IMAGE_VERSION} --tag ${image}:latest -f ${dockerfile} . --push"
+                        // calibre's installer takes "version=X.Y.Z" (empty = latest)
+                        def extraArgs = (BRANCH_NAME.toLowerCase() == 'calibre-server' && env.IMAGE_VERSION ==~ /\d+\.\d+.*/) ? "--build-arg calibre_version=version=${env.IMAGE_VERSION}" : ''
+                        sh "docker buildx build --build-arg VERSION_NUMBER=${env.IMAGE_VERSION} ${extraArgs} --platform=linux/amd64 --tag ${image}:${env.IMAGE_VERSION} --tag ${image}:latest -f ${dockerfile} . --push"
                     }
                 }
             }
