@@ -46,7 +46,7 @@ def _item(row, apikey):
     link = f"{config.PUBLIC_URL}/dl/{row['infohash']}.torrent?apikey={apikey}"
     cats = [row["category"], media.CATS[row["kind"]]["base"]]
     attrs = [("category", c) for c in cats] + [
-        ("size", row["size"]), ("files", 1), ("grabs", 0),
+        ("size", row["size"]), ("files", row["files"] or 1), ("grabs", 0),
         ("seeders", 1), ("peers", 1), ("infohash", row["infohash"]),
         ("downloadvolumefactor", 0), ("uploadvolumefactor", 1),
     ]
