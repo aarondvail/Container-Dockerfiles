@@ -148,7 +148,16 @@ pipeline {
                     docker.withRegistry( pushUrl, pushCred ) {
                         sh "docker run --rm --privileged docker/binfmt:820fdd95a9972a5308930a2bdfb8573dd4447ad3"
                         sh "docker buildx prune -f"
-                        sh "docker buildx inspect mybuilder >/dev/null 2>&1 || docker buildx create --name mybuilder"
+                        //sh "docker buildx inspect mybuilder >/dev/null 2>&1 || docker buildx create --name mybuilder"
+                        // BuildKit pushes from its own container: host networking lets it resolve
+                        // containerrepo.vail-industries.com the way vail-docker does (not 8.8.8.8).
+                        // Recreates an older builder that was made without it.
+                        sh '''
+                            if ! docker buildx inspect mybuilder 2>/dev/null | grep -Eq 'network="?host'; then
+                                docker buildx rm mybuilder 2>/dev/null || true
+                                docker buildx create --name mybuilder --driver docker-container --driver-opt network=host
+                            fi
+                        '''
                         sh "docker buildx use mybuilder"
                         // One build, two tags: the version and latest
                         // calibre's installer takes "version=X.Y.Z" (empty = latest)
