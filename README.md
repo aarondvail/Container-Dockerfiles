@@ -13,7 +13,7 @@ I have been running most (soon to be all) of my personal infrastructure in conta
 	1. My host WAS CentOS, but IBM/Redhat decided to drop that like a hot potato, so I'm rebuilding on Debian (thank you, Raspberry Pi Foundation).
 	2. I held out hope for Windows, that maybe they could rekindle that spark that was there before. Especially when they announced 2016 Nano Edition, but that was dashed when I heard that it wouldn't quite work right in a container.
 3. I like using shell scripts to execute my containers, which I structured like my old CMD files from my windows days. Below is my shell script example.
-4. I am a fan of StaticIP's. While DNS, NetBIOS, and WINS makes it so static IPs aren't necessary, it's an extra point of failure that I just bypass. Yes it's more work on me, but hey... It's my box :).
+4. I am a fan of StaticIP's and/or DHCP reservations. While DNS, NetBIOS, and WINS makes it so static IPs aren't necessary, it's an extra point of failure that I just bypass. Yes it's more work on me, but hey... It's my box :). Of which, I've recently updated to TerraForm!
 ```
 ContainerName=***OBVIOUS***
 ImageName=***From_Docker_Hub***
