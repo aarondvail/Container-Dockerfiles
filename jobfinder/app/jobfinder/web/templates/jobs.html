@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="card">
+  <form class="row" method="get">
+    <select name="status">
+      {% for s in ['new','saved','applied','hidden','removed'] %}<option value="{{ s }}" {{ 'selected' if f.status == s }}>{{ s|capitalize }} ({{ counts.get(s, 0) }})</option>{% endfor %}
+    </select>
+    <select name="source"><option value="">All sources</option>
+      {% for s in ['LinkedIn','Indeed','Dice','Himalayas'] %}<option {{ 'selected' if f.source == s }}>{{ s }}</option>{% endfor %}
+    </select>
+    <input name="q" value="{{ f.q }}" placeholder="Search title, company, description">
+    <input name="min_pay" type="number" step="5000" value="{{ f.min_pay or '' }}" placeholder="Min pay" style="width:110px">
+    <label class="inline"><input type="checkbox" name="remote" value="1" {{ 'checked' if f.remote }}> Remote</label>
+    <label class="inline"><input type="checkbox" name="show_paused" value="1" {{ 'checked' if f.show_paused }}> Show paused</label>
+    <select name="sort">
+      <option value="found" {{ 'selected' if f.sort == 'found' }}>Newest found</option>
+      <option value="posted" {{ 'selected' if f.sort == 'posted' }}>Newest posted</option>
+      <option value="pay" {{ 'selected' if f.sort == 'pay' }}>Highest pay</option>
+    </select>
+    <button>Filter</button>
+  </form>
+</div>
+<div class="card">
+  <table>
+    <tr><th>Role</th><th>Location</th><th>Pay</th><th>Source</th><th>Posted</th><th></th></tr>
+    {% for j in jobs %}
+    <tr>
+      <td><a href="/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="small">{{ j.company }}{% if j.watched_company %} <span class="pill warn">watched</span>{% endif %}{% if j.paused %} <span class="pill">paused</span>{% endif %}</span></td>
+      <td class="small">{{ j.location|join(', ') }}{% if j.remote %} <span class="pill ok">remote</span>{% endif %}</td>
+      <td class="small">{% if j.max_salary %}${{ '{:,.0f}'.format(j.min_salary or j.max_salary) }}{% if j.max_salary != j.min_salary %}–{{ '{:,.0f}'.format(j.max_salary) }}{% endif %}{% if j.salary_period == 'hourly' %}/hr{% endif %}{% endif %}</td>
+      <td class="small">{{ j.source }}{% if j.alert_name %}<br>alert: {{ j.alert_name }}{% elif j.search_name %}<br>{{ j.search_name }}{% endif %}</td>
+      <td class="small">{{ j.posted_at.strftime('%b %d') if j.posted_at else '' }}</td>
+      <td>
+        <form method="post" action="/jobs/{{ j.id }}/status" class="row">
+          <a class="btn" href="{{ j.url }}" target="_blank" rel="noopener">Open</a>
+          {% if j.status != 'saved' %}<button name="status" value="saved">Save</button>{% endif %}
+          {% if j.status != 'applied' %}<button name="status" value="applied">Applied</button>{% endif %}
+          {% if j.status != 'hidden' %}<button name="status" value="hidden">Hide</button>{% else %}<button name="status" value="new">Restore</button>{% endif %}
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="small">No roles match these filters.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

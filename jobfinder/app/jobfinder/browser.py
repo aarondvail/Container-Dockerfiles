@@ -1,0 +1,162 @@
+"""Playwright browsers. Each site gets its own persistent profile, so a sign-in made once through the
+API (see logins.py) is reused by every scan."""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import os
+import pathlib
+import re
+
+from .sources.base import UA, SiteBlocked, log
+
+DATA = pathlib.Path(os.environ.get("DATA_DIR", "/data"))
+PROFILES = DATA / "browser"
+
+SITES = {
+    "linkedin": {
+        "home": "https://www.linkedin.com",
+        "login": "https://www.linkedin.com/login",
+        "check": "https://www.linkedin.com/feed/",
+        "login_url": re.compile(r"/(login|authwall|uas/login|checkpoint/lg)", re.I),
+        "cookie": "li_at",
+    },
+    "indeed": {
+        "home": "https://www.indeed.com",
+        "login": "https://secure.indeed.com/auth",
+        "check": "https://profile.indeed.com/",
+        "login_url": re.compile(r"secure\.indeed\.com/(auth|account/login)", re.I),
+        "cookie": None,
+    },
+    "dice": {
+        "home": "https://www.dice.com",
+        "login": "https://www.dice.com/dashboard/login",
+        "check": "https://www.dice.com/dashboard/profiles",
+        "login_url": re.compile(r"/(dashboard/login|login)", re.I),
+        "cookie": None,
+    },
+}
+
+CHALLENGE = re.compile(
+    r"verify you are (a )?human|are you a robot|press (and|&) hold|captcha|just a moment\.\.\.|"
+    r"security check|unusual activity|checkpoint/challenge|additional verification required",
+    re.I,
+)
+
+
+def challenge_on(page) -> str | None:
+    """Returns a short description if the page is a human check or sign-in wall."""
+    url = page.url
+    if "/checkpoint/" in url or "captcha" in url.lower():
+        return f"verification page ({url.split('?')[0]})"
+    try:
+        title = page.title() or ""
+        body = page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)")
+    except Exception:  # page navigated while reading
+        return None
+    if CHALLENGE.search(title) or CHALLENGE.search(body):
+        return "a human check"
+    return None
+
+
+class LoginInProgress(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def profile_lock(site: str, wait: bool = False):
+    """The login browser and the scanner must not open the same profile at once."""
+    PROFILES.mkdir(parents=True, exist_ok=True)
+    path = PROFILES / f"{site}.lock"
+    with open(path, "w") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise LoginInProgress(site)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+class Browsers:
+    """Opens at most one persistent context per site and an anonymous one for public pages."""
+
+    def __init__(self, headless: bool = True):
+        self.headless = headless
+        self._pw = None
+        self._browser = None
+        self._anon = None
+        self._contexts: dict[str, object] = {}
+        self._stack = contextlib.ExitStack()
+
+    def __enter__(self):
+        from playwright.sync_api import sync_playwright
+
+        self._pw = self._stack.enter_context(sync_playwright())
+        return self
+
+    def __exit__(self, *exc):
+        for ctx in list(self._contexts.values()):
+            with contextlib.suppress(Exception):
+                ctx.close()
+        if self._browser:
+            with contextlib.suppress(Exception):
+                self._browser.close()
+        self._stack.close()
+
+    def anonymous(self):
+        if self._anon is None:
+            self._browser = self._pw.chromium.launch(headless=self.headless)
+            self._anon = self._browser.new_context(user_agent=UA, locale="en-US", viewport={"width": 1366, "height": 900})
+        return self._anon
+
+    def signed_in(self, site: str, wait_for_lock: bool = False):
+        """Persistent context with the saved sign-in for `site`."""
+        if site not in self._contexts:
+            self._stack.enter_context(profile_lock(site, wait=wait_for_lock))
+            self._contexts[site] = self._pw.chromium.launch_persistent_context(
+                str(PROFILES / site), headless=self.headless, user_agent=UA, locale="en-US",
+                viewport={"width": 1366, "height": 900},
+            )
+        return self._contexts[site]
+
+    def page(self, site: str | None, use_login: bool):
+        ctx = self.signed_in(site) if (use_login and site) else self.anonymous()
+        return ctx.new_page()
+
+
+def is_signed_in(context, site: str) -> tuple[bool, str]:
+    """Opens the site's account page in the given context and reports whether it stayed signed in."""
+    info = SITES[site]
+    if info["cookie"]:
+        names = {c["name"] for c in context.cookies()}
+        if info["cookie"] not in names:
+            return False, "no session cookie"
+    page = context.new_page()
+    try:
+        page.goto(info["check"], wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(2500)
+        problem = challenge_on(page)
+        if problem:
+            return False, f"the site showed {problem}"
+        if info["login_url"].search(page.url):
+            return False, "the site asked to sign in again"
+        return True, ""
+    finally:
+        page.close()
+
+
+def goto(page, url: str, timeout: int = 45000):
+    page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+    page.wait_for_timeout(1800)
+    problem = challenge_on(page)
+    if problem:
+        raise SiteBlocked(f"{url.split('/')[2]} showed {problem}")
+
+
+def scroll_to_bottom(page, rounds: int = 6):
+    for _ in range(rounds):
+        page.mouse.wheel(0, 2500)
+        page.wait_for_timeout(700)
+    log.debug("scrolled %s", page.url)

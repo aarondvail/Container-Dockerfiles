@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="card">
+  <h2>Scan history</h2>
+  <table>
+    <tr><th>Started (UTC)</th><th>Trigger</th><th>Seen</th><th>New</th><th>From alerts</th><th>By source</th><th>Removed / paused</th><th>Email</th><th>Problems</th></tr>
+    {% for r in runs %}
+    <tr>
+      <td class="small">{{ r.started_at.strftime('%b %d %H:%M') }}{% if not r.finished_at %} (running){% endif %}</td>
+      <td class="small">{{ r.trigger }}</td><td>{{ r.found }}</td><td><b>{{ r.new_jobs }}</b></td><td>{{ r.from_alerts }}</td>
+      <td class="small">{% for k, v in r.by_source.items() if v %}{{ k }} {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td class="small">{{ r.removed }} / {{ r.paused }}{% if r.reopened %} (+{{ r.reopened }} reopened){% endif %}</td>
+      <td class="small">{{ r.email_new }} new, {{ r.email_overdue }} overdue</td>
+      <td class="small">{% for p in r.problems %}• {{ p }}<br>{% endfor %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+<div class="card">
+  <h2>Telegram messages</h2>
+  <table>
+    {% for n in notes %}
+    <tr><td class="small">{{ n.created_at.strftime('%b %d %H:%M') }}</td><td class="small">{{ n.kind }}</td>
+      <td><span class="pill {{ 'ok' if n.status == 'sent' else ('bad' if n.status == 'failed' else '') }}">{{ n.status }}</span></td>
+      <td class="small">{{ n.text|striptags|truncate(160) }}{% if n.error %}<br><span class="overdue">{{ n.error }}</span>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

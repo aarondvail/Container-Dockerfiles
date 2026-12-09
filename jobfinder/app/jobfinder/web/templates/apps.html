@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="card">
+  <h2>Applications ({{ rows|length }})</h2>
+  <form method="post" action="/apps" class="row" style="margin-bottom:10px">
+    <input name="company" placeholder="Company" required><input name="title" placeholder="Title" required><button>Add one you applied to elsewhere</button>
+  </form>
+  <table>
+    <tr><th>Role</th><th>Applied</th><th>Stage</th><th>Notes</th></tr>
+    {% for a in rows %}
+    <tr>
+      <td>{% if a.url %}<a href="{{ a.url }}" target="_blank" rel="noopener">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}<br><span class="small">{{ a.company }}</span></td>
+      <td class="small">{{ a.applied_at.strftime('%b %d') }}</td>
+      <td colspan="2">
+        <form method="post" action="/apps/{{ a.id }}" class="row">
+          <select name="stage">{% for s in ['applied','screen','interview','offer','rejected','withdrawn'] %}<option {{ 'selected' if a.stage == s }}>{{ s }}</option>{% endfor %}</select>
+          <input name="notes" value="{{ a.notes }}" style="flex:1"><button>Save</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

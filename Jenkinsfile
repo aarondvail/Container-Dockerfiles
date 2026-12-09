@@ -1,9 +1,9 @@
 // Branches whose images go to the self-hosted Nexus registry instead of Docker Hub.
 // Add a branch name here to move it (e.g. 'incrediblepbx').
-def NEXUS_BRANCHES = ['sharebox']
+def NEXUS_BRANCHES = ['sharebox', 'jobfinder']
 
 // Branches versioned by build date (yyyyMMdd) instead of an upstream release.
-def DATE_VERSION_BRANCHES = ['dnsmasq', 'ots-ot-bridge', 'sharebox', 'youtube-dl']
+def DATE_VERSION_BRANCHES = ['dnsmasq', 'ots-ot-bridge', 'sharebox', 'youtube-dl', 'jobfinder']
 
 pipeline {
     environment {

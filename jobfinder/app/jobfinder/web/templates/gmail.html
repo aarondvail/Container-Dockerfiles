@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="card">
+  <h2>Connect Gmail (read-only)</h2>
+  {% if msg %}<div class="notice {{ '' if 'connected' in msg or 'saved' in msg else 'bad' }}">{{ msg }}</div>{% endif %}
+  <p>Status: {% if connected %}<span class="pill ok">connected</span>{% else %}<span class="pill bad">not connected</span>{% endif %}</p>
+  <h3>1. OAuth client {% if has_client %}<span class="pill ok">saved</span>{% endif %}</h3>
+  <p class="small">Google Cloud Console → a project with the Gmail API enabled → OAuth consent screen (add yourself as a test user) →
+    Credentials → Create credentials → OAuth client ID → <b>Desktop app</b> → Download JSON. Paste the file's contents here.</p>
+  <form method="post" action="/gmail/client"><textarea name="client_json" placeholder='{"installed": {...}}' required></textarea><button>Save client</button></form>
+  {% if auth_url %}
+  <h3>2. Allow access</h3>
+  <p><a class="btn" href="{{ auth_url }}" target="_blank" rel="noopener">Open Google</a>
+    <span class="small">Allow read-only access. Your browser then lands on <code>http://localhost:8765/?…</code> and shows an error page; that's expected.</span></p>
+  <h3>3. Paste the address you landed on</h3>
+  <form method="post" action="/gmail/finish" class="row"><input name="pasted" placeholder="http://localhost:8765/?state=...&code=..." style="flex:1" required><button class="primary">Connect</button></form>
+  {% endif %}
+</div>
+{% endblock %}

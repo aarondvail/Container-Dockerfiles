@@ -1,0 +1,136 @@
+-- Job Finder schema (PostgreSQL 14+). Safe to run repeatedly.
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id              TEXT PRIMARY KEY,
+    title           TEXT NOT NULL,
+    company         TEXT NOT NULL,
+    company_slug    TEXT NOT NULL,
+    location        TEXT[] NOT NULL DEFAULT '{}',
+    remote          BOOLEAN NOT NULL DEFAULT FALSE,
+    min_salary      NUMERIC,
+    max_salary      NUMERIC,
+    currency        TEXT,
+    salary_period   TEXT NOT NULL DEFAULT 'annual',
+    seniority       TEXT[] NOT NULL DEFAULT '{}',
+    employment_type TEXT NOT NULL DEFAULT 'Full Time',
+    posted_at       TIMESTAMPTZ,
+    found_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    url             TEXT NOT NULL,
+    categories      TEXT[] NOT NULL DEFAULT '{}',
+    description     TEXT NOT NULL DEFAULT '',
+    partial         BOOLEAN NOT NULL DEFAULT TRUE,
+    source          TEXT NOT NULL,             -- Himalayas | LinkedIn | Indeed | Dice
+    status          TEXT NOT NULL DEFAULT 'new', -- new | saved | applied | hidden | removed
+    status_at       TIMESTAMPTZ,
+    prev_status     TEXT,
+    removed_at      TIMESTAMPTZ,
+    paused          BOOLEAN NOT NULL DEFAULT FALSE,
+    paused_at       TIMESTAMPTZ,
+    last_checked_at TIMESTAMPTZ,
+    alert_name      TEXT,
+    search_name     TEXT,
+    watched_company TEXT,
+    dedupe_key      TEXT NOT NULL,
+    notes           TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS jobs_dedupe_idx  ON jobs (dedupe_key);
+CREATE INDEX IF NOT EXISTS jobs_status_idx  ON jobs (status);
+CREATE INDEX IF NOT EXISTS jobs_found_idx   ON jobs (found_at DESC);
+CREATE INDEX IF NOT EXISTS jobs_checked_idx ON jobs (last_checked_at NULLS FIRST);
+
+CREATE TABLE IF NOT EXISTS apps (
+    id          TEXT PRIMARY KEY,               -- same as the job id when it came from a job
+    job_id      TEXT REFERENCES jobs(id) ON DELETE SET NULL,
+    company     TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    stage       TEXT NOT NULL DEFAULT 'applied', -- applied | screen | interview | offer | rejected | withdrawn
+    stage_at    TIMESTAMPTZ,
+    applied_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    notes       TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS followups (
+    id          TEXT PRIMARY KEY,               -- gm-<threadId>
+    thread_id   TEXT NOT NULL,
+    job_id      TEXT NOT NULL DEFAULT '',
+    company     TEXT NOT NULL DEFAULT '',
+    title       TEXT NOT NULL DEFAULT '',
+    kind        TEXT NOT NULL,                  -- interview | recruiter | info | rejection
+    sender      TEXT NOT NULL DEFAULT '',       -- name and role, never an address
+    summary     TEXT NOT NULL DEFAULT '',
+    action      TEXT NOT NULL DEFAULT '',
+    received_at TIMESTAMPTZ NOT NULL,
+    due_at      TIMESTAMPTZ,
+    email_url   TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'open',   -- open | done
+    found_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    done_at     TIMESTAMPTZ,
+    done_by     TEXT
+);
+CREATE INDEX IF NOT EXISTS followups_status_idx ON followups (status, due_at);
+
+CREATE TABLE IF NOT EXISTS watch (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    careers_url TEXT NOT NULL DEFAULT '',
+    added_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Searches saved on each site (paste the URL of the search results page).
+CREATE TABLE IF NOT EXISTS saved_searches (
+    id          SERIAL PRIMARY KEY,
+    site        TEXT NOT NULL,                  -- linkedin | indeed | dice
+    name        TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    enabled     BOOLEAN NOT NULL DEFAULT TRUE,
+    use_login   BOOLEAN NOT NULL DEFAULT TRUE,  -- run it with your signed-in session when one is available
+    max_pages   INTEGER NOT NULL DEFAULT 3,
+    last_run_at TIMESTAMPTZ,
+    last_count  INTEGER
+);
+
+-- Sign-in state per site. Passwords are never stored here: they come from the environment.
+CREATE TABLE IF NOT EXISTS site_logins (
+    site            TEXT PRIMARY KEY,           -- linkedin | indeed | dice
+    enabled         BOOLEAN NOT NULL DEFAULT FALSE,
+    mode            TEXT NOT NULL DEFAULT 'session', -- session (sign in once in the login browser) | password (also retry from env credentials)
+    status          TEXT NOT NULL DEFAULT 'not signed in', -- signed in | not signed in | needs sign-in | blocked
+    status_detail   TEXT NOT NULL DEFAULT '',
+    last_ok_at      TIMESTAMPTZ,
+    last_checked_at TIMESTAMPTZ
+);
+INSERT INTO site_logins (site) VALUES ('linkedin'), ('indeed'), ('dice') ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS settings (
+    key        TEXT PRIMARY KEY,
+    value      JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id            SERIAL PRIMARY KEY,
+    started_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at   TIMESTAMPTZ,
+    trigger       TEXT NOT NULL DEFAULT 'schedule',
+    found         INTEGER NOT NULL DEFAULT 0,
+    new_jobs      INTEGER NOT NULL DEFAULT 0,
+    from_alerts   INTEGER NOT NULL DEFAULT 0,
+    removed       INTEGER NOT NULL DEFAULT 0,
+    paused        INTEGER NOT NULL DEFAULT 0,
+    reopened      INTEGER NOT NULL DEFAULT 0,
+    by_source     JSONB NOT NULL DEFAULT '{}',
+    email_new     INTEGER NOT NULL DEFAULT 0,
+    email_overdue INTEGER NOT NULL DEFAULT 0,
+    problems      JSONB NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id         SERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    kind       TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'pending', -- pending | sent | failed | skipped
+    sent_at    TIMESTAMPTZ,
+    error      TEXT
+);
+CREATE INDEX IF NOT EXISTS notifications_status_idx ON notifications (status);

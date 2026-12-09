@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="card">
+  <h2>Open follow-ups</h2>
+  <table>
+    <tr><th>Company</th><th>What they want</th><th>Next step</th><th>Due</th><th></th></tr>
+    {% for f in open_rows %}
+    <tr>
+      <td><b>{{ f.company }}</b><br><span class="small">{{ f.title }}</span><br><span class="pill">{{ f.kind }}</span></td>
+      <td>{{ f.summary }}<br><span class="small">{{ f.sender }} · {{ f.received_at.strftime('%b %d %H:%M') }} UTC</span></td>
+      <td>{{ f.action }}</td>
+      <td class="{{ 'overdue' if f.due_at and f.due_at.timestamp() < now_ts }}">{{ f.due_at.strftime('%a %b %d') if f.due_at else '' }}</td>
+      <td><a class="btn" href="{{ f.email_url }}" target="_blank" rel="noopener">Email</a>
+        <form method="post" action="/followups/{{ f.id }}/done" style="display:inline"><button>Done</button></form></td>
+    </tr>
+    {% else %}<tr><td colspan="5" class="small">Nothing waiting on you.</td></tr>{% endfor %}
+  </table>
+</div>
+<div class="card">
+  <h2>Recently closed</h2>
+  <table>
+    {% for f in done_rows %}
+    <tr><td><b>{{ f.company }}</b> <span class="pill">{{ f.kind }}</span></td><td>{{ f.summary }}</td>
+      <td class="small">{{ f.received_at.strftime('%b %d') }}{% if f.done_by %} · {{ f.done_by }}{% endif %}</td>
+      <td><form method="post" action="/followups/{{ f.id }}/reopen"><button class="link">Reopen</button></form></td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}
