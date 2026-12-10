@@ -11,11 +11,10 @@ import time
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 
-from .. import db, gmail, notify
+from .. import db, gmail, notify, users
 from ..browser import SITES
 from ..logins import credentials, manager
 from ..rules import slug
@@ -23,33 +22,39 @@ from ..worker import request_scan
 
 HERE = pathlib.Path(__file__).parent
 templates = Jinja2Templates(directory=str(HERE / "templates"))
-security = HTTPBasic(auto_error=False)
-WEB_USER, WEB_PASSWORD = os.environ.get("WEB_USER"), os.environ.get("WEB_PASSWORD")
+COOKIE = "jf_session"
+OPEN_PATHS = {"/healthz", "/login"}
 
 
-API_KEY = os.environ.get("JOBFINDER_API_KEY")
-
-
-def auth(request: Request, creds: HTTPBasicCredentials | None = Depends(security)):
-    """/healthz is open. /api/* takes the API key (X-Api-Key or Bearer). Everything also accepts the web login."""
-    if request.url.path == "/healthz":
+async def auth(request: Request):
+    """Every page needs a signed-in account (session cookie from /login). /api/* also takes an API key
+    (X-Api-Key or Authorization: Bearer). The account found here scopes every query in the request."""
+    users.current.set(None)
+    request.state.user = None
+    path = request.url.path
+    if path in OPEN_PATHS:
         return
-    if API_KEY:
-        given = request.headers.get("x-api-key") or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-        if given and secrets.compare_digest(given, API_KEY):
-            return
-    if request.url.path.startswith("/api/") and API_KEY and not WEB_PASSWORD:
-        raise HTTPException(401, "Send the API key in an X-Api-Key header.")
-    if not WEB_PASSWORD:
-        return
-    if not creds or not (secrets.compare_digest(creds.username, WEB_USER or "admin")
-                         and secrets.compare_digest(creds.password, WEB_PASSWORD)):
-        raise HTTPException(401, headers={"WWW-Authenticate": "Basic"})
+    key = request.headers.get("x-api-key") or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if key:
+        user = await run_in_threadpool(users.api_key_user, key)
+        if not user:
+            raise HTTPException(401, "That API key isn't valid (revoked, or the account is disabled).")
+    else:
+        user = await run_in_threadpool(users.session_user, request.cookies.get(COOKIE))
+    if not user:
+        if path.startswith("/api/"):
+            raise HTTPException(401, "Log in, or send an API key in an X-Api-Key header.")
+        target = path + (f"?{request.url.query}" if request.url.query else "")
+        raise HTTPException(303, headers={"Location": "/login?next=" + urllib.parse.quote(target)})
+    if path.startswith("/admin") and not user["is_admin"]:
+        raise HTTPException(403, "Only admins can manage accounts.")
+    users.current.set(user)
+    request.state.user = user
 
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
-    db.init_schema()
+    db.init_all()
     yield
 
 
@@ -63,7 +68,8 @@ def back(request: Request, default: str = "/") -> RedirectResponse:
 def render(request: Request, name: str, **ctx):
     last = db.query_one("SELECT * FROM runs ORDER BY id DESC LIMIT 1")
     open_f = db.query_one("SELECT count(*) n FROM followups WHERE status='open' AND kind <> 'rejection'")["n"]
-    return templates.TemplateResponse(request, name, {"last_run": last, "open_followups": open_f, **ctx})
+    return templates.TemplateResponse(request, name, {"last_run": last, "open_followups": open_f,
+                                                      "user": request.state.user, **ctx})
 
 
 def lines(text: str) -> list[str]:
@@ -168,13 +174,12 @@ def run_now(request: Request):
 @app.get("/settings", response_class=HTMLResponse)
 def settings(request: Request, saved: str = ""):
     tg = db.get_setting("telegram")
-    env_token = bool(os.environ.get("TELEGRAM_BOT_TOKEN"))
+    env_token = bool(users.is_env_owner() and os.environ.get("TELEGRAM_BOT_TOKEN"))
     token = tg.get("botToken") or ""
     tg["tokenHint"] = "set in .env" if env_token else (f"…{token[-6:]}" if token else "")
     logins = db.query("SELECT * FROM site_logins ORDER BY site")
     for r in logins:
-        p = r["site"].upper()
-        r["has_password"] = bool(os.environ.get(f"{p}_EMAIL") and os.environ.get(f"{p}_PASSWORD"))
+        r["has_password"] = all(credentials(r["site"]))
     return render(request, "settings.html", saved=saved, crit=db.get_setting("criteria"),
                   sched=db.get_setting("schedule"), limits=db.get_setting("limits"), gm=db.get_setting("gmail"),
                   gmail_ok=gmail.available(), tg=tg, logins=logins,
@@ -298,8 +303,146 @@ def delete_watch(wid: str):
 
 @app.get("/healthz")
 def healthz():
-    db.query_one("SELECT 1 AS ok")
+    db.global_one("SELECT 1 AS ok")
     return {"ok": True}
+
+
+# ---- logging in and out --------------------------------------------------------------------------------
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _safe_next(target: str) -> str:
+    return target if target.startswith("/") and not target.startswith("//") and "\\" not in target else "/"
+
+
+def _login_page(request: Request, msg: str = "", next_url: str = "/", status: int = 200):
+    has_accounts = bool(db.global_one("SELECT 1 AS x FROM auth.users LIMIT 1"))
+    return templates.TemplateResponse(request, "signin.html", {"msg": msg, "next": next_url, "has_accounts": has_accounts},
+                                      status_code=status)
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_form(request: Request, next: str = "/"):
+    if users.session_user(request.cookies.get(COOKIE)):
+        return RedirectResponse(_safe_next(next), status_code=303)
+    return _login_page(request, next_url=_safe_next(next))
+
+
+@app.post("/login")
+def login_submit(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/")):
+    ip = _client_ip(request)
+    if users.too_many_failures(username, ip):
+        return _login_page(request, "Too many failed attempts. Wait 15 minutes and try again.", _safe_next(next), 429)
+    user = users.authenticate(username, password, ip)
+    if not user:
+        return _login_page(request, "Wrong username or password.", _safe_next(next), 401)
+    resp = RedirectResponse(_safe_next(next), status_code=303)
+    secure = os.environ.get("COOKIE_SECURE", "").lower() in ("1", "true", "yes") or request.url.scheme == "https"
+    resp.set_cookie(COOKIE, users.new_session(user["id"]), max_age=users.SESSION_DAYS * 86400,
+                    httponly=True, samesite="lax", secure=secure, path="/")
+    return resp
+
+
+@app.post("/logout")
+def logout(request: Request):
+    users.end_session(request.cookies.get(COOKIE))
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie(COOKIE, path="/")
+    return resp
+
+
+# ---- your account: password and API keys -----------------------------------------------------------------
+@app.get("/account", response_class=HTMLResponse)
+def account(request: Request, msg: str = "", new_key: str = ""):
+    u = request.state.user
+    return render(request, "account.html", msg=msg, new_key=new_key, keys=users.list_api_keys(u["id"]),
+                  env_owner=users.is_env_owner(), env_key=bool(os.environ.get("JOBFINDER_API_KEY")))
+
+
+@app.post("/account/password")
+def account_password(request: Request, current: str = Form(""), new: str = Form(""), confirm: str = Form("")):
+    u = request.state.user
+    if not users.authenticate(u["username"], current, _client_ip(request)):
+        return account(request, msg="Your current password wasn't right.")
+    if new != confirm:
+        return account(request, msg="The new passwords don't match.")
+    try:
+        users.set_password(u["id"], new)
+    except ValueError as e:
+        return account(request, msg=str(e))
+    resp = RedirectResponse("/login?next=/account", status_code=303)   # every session was signed out
+    resp.delete_cookie(COOKIE, path="/")
+    return resp
+
+
+@app.post("/account/keys")
+def account_key_create(request: Request, name: str = Form("")):
+    key = users.create_api_key(request.state.user["id"], name)
+    return account(request, msg="Key created. Copy it now: it won't be shown again.", new_key=key)
+
+
+@app.post("/account/keys/{key_id}/revoke")
+def account_key_revoke(request: Request, key_id: int):
+    users.revoke_api_key(request.state.user["id"], key_id)
+    return RedirectResponse("/account?msg=" + urllib.parse.quote("Key revoked."), status_code=303)
+
+
+# ---- admin: accounts -----------------------------------------------------------------------------------------
+@app.get("/admin/users", response_class=HTMLResponse)
+def admin_users(request: Request, msg: str = ""):
+    rows = users.list_users()
+    env_name, _ = users.env_admin()
+    for r in rows:
+        r["env_admin"] = bool(env_name) and r["username"].lower() == env_name.lower()
+    return render(request, "admin_users.html", rows=rows, msg=msg)
+
+
+def _admin_done(msg: str) -> RedirectResponse:
+    return RedirectResponse("/admin/users?msg=" + urllib.parse.quote(msg), status_code=303)
+
+
+@app.post("/admin/users")
+def admin_user_create(request: Request, username: str = Form(""), password: str = Form(""), is_admin: str = Form("")):
+    try:
+        u = users.create_user(username, password, is_admin=bool(is_admin))
+    except ValueError as e:
+        return _admin_done(str(e))
+    return _admin_done(f"Created {u['username']}. They can log in now and set up their own job boards, Gmail and keys.")
+
+
+@app.post("/admin/users/{uid}/{action}")
+def admin_user_action(request: Request, uid: int, action: str, password: str = Form(""), confirm: str = Form("")):
+    me = request.state.user
+    target = users.get_user_by_id(uid)
+    if not target:
+        raise HTTPException(404)
+    env_name, _ = users.env_admin()
+    is_env = bool(env_name) and target["username"].lower() == env_name.lower()
+    if uid == me["id"] and action in ("disable", "demote", "delete"):
+        return _admin_done("You can't do that to your own account.")
+    if is_env and action in ("disable", "demote", "delete"):
+        return _admin_done(f"{target['username']} comes from ADMIN_USER in JobFinder.env; change it there instead.")
+    try:
+        if action == "password":
+            users.set_password(uid, password)
+            msg = f"Password changed for {target['username']}; their sessions were signed out."
+        elif action in ("promote", "demote"):
+            users.set_flags(uid, is_admin=action == "promote")
+            msg = f"{target['username']} is {'now' if action == 'promote' else 'no longer'} an admin."
+        elif action in ("disable", "enable"):
+            users.set_flags(uid, disabled=action == "disable")
+            msg = f"{target['username']} is {action}d" + (" (signed out, API keys stop working, no scans)." if action == "disable" else ".")
+        elif action == "delete":
+            if confirm != target["username"]:
+                return _admin_done(f"Type {target['username']} in the box to delete that account.")
+            users.delete_user(uid)
+            msg = f"Deleted {target['username']} and all of its data."
+        else:
+            raise HTTPException(404)
+    except ValueError as e:
+        msg = str(e)
+    return _admin_done(msg)
 
 
 # ---- site sign-in pages (same steps as the API) ---------------------------------------------------------
@@ -351,12 +494,12 @@ def login_screenshot(site: str):
 @app.get("/gmail", response_class=HTMLResponse)
 def gmail_page(request: Request, msg: str = ""):
     url = None
-    if gmail.CLIENT_FILE.exists():
+    if gmail.has_client():
         try:
             url, _ = gmail.start_auth()
         except Exception as e:
             msg = msg or str(e)
-    return render(request, "gmail.html", has_client=gmail.CLIENT_FILE.exists(), connected=gmail.available(),
+    return render(request, "gmail.html", has_client=gmail.has_client(), connected=gmail.available(),
                   auth_url=url, msg=msg)
 
 

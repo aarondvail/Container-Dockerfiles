@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block body %}
+{% if msg %}<div class="notice {{ '' if msg.startswith(('Created', 'Password changed', 'Deleted')) or ' is ' in msg else 'bad' }}">{{ msg }}</div>{% endif %}
+<div class="card">
+  <h2>Users</h2>
+  <p class="small">Each account has its own jobs, applications, follow-ups, saved searches, job board sign-ins, Gmail,
+    Telegram and API keys. Scans run for every enabled account, one after another.</p>
+  <table>
+    <tr><th>Username</th><th>Role</th><th>Created</th><th>Last login</th><th>Status</th><th>Actions</th></tr>
+    {% for r in rows %}
+    <tr>
+      <td><b>{{ r.username }}</b>{% if r.env_admin %} <span class="pill">ADMIN_USER</span>{% endif %}
+        {% if r.id == user.id %} <span class="pill ok">you</span>{% endif %}</td>
+      <td>{{ 'admin' if r.is_admin else 'user' }}</td>
+      <td class="small">{{ r.created_at.strftime('%Y-%m-%d') }}</td>
+      <td class="small">{{ r.last_login_at.strftime('%Y-%m-%d %H:%M') if r.last_login_at else 'never' }}</td>
+      <td>{% if r.disabled %}<span class="pill bad">disabled</span>{% else %}<span class="pill ok">active</span>{% endif %}</td>
+      <td>
+        <details><summary class="small">Manage</summary>
+          <form method="post" action="/admin/users/{{ r.id }}/password" class="row" style="margin:6px 0">
+            <input type="password" name="password" placeholder="New password (10+)" minlength="10" autocomplete="new-password" required>
+            <button>Set password</button></form>
+          {% if r.id != user.id and not r.env_admin %}
+          <div class="row" style="margin:6px 0">
+            <form method="post" action="/admin/users/{{ r.id }}/{{ 'demote' if r.is_admin else 'promote' }}">
+              <button>{{ 'Remove admin' if r.is_admin else 'Make admin' }}</button></form>
+            <form method="post" action="/admin/users/{{ r.id }}/{{ 'enable' if r.disabled else 'disable' }}">
+              <button>{{ 'Enable' if r.disabled else 'Disable' }}</button></form>
+          </div>
+          {% if r.schema_name != 'public' %}
+          <form method="post" action="/admin/users/{{ r.id }}/delete" class="row" style="margin:6px 0">
+            <input name="confirm" placeholder="Type {{ r.username }} to delete" required>
+            <button style="color:var(--bad)">Delete account and data</button></form>
+          {% endif %}
+          {% endif %}
+        </details>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="card">
+  <h2>Add a user</h2>
+  <form method="post" action="/admin/users" class="row">
+    <input name="username" placeholder="Username" autocomplete="off" required>
+    <input type="password" name="password" placeholder="Password (10+ characters)" minlength="10" autocomplete="new-password" required>
+    <label class="inline"><input type="checkbox" name="is_admin" value="1"> Admin</label>
+    <button class="primary">Create</button>
+  </form>
+  <p class="small">They start with the default search settings and no job board sign-ins; they set those up under Settings.</p>
+</div>
+{% endblock %}

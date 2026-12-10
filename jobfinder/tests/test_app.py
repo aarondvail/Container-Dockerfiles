@@ -5,15 +5,13 @@ from fastapi.testclient import TestClient
 from jobfinder.sources.base import Job
 
 
-def test_web_pages_and_settings(fresh_db):
-    from jobfinder.web.main import app
-
+def test_web_pages_and_settings(fresh_db, admin_client):
     db = fresh_db
     db.execute("INSERT INTO jobs (id, title, company, company_slug, url, source, dedupe_key, posted_at) "
                "VALUES ('linkedin--1', 'DevOps Engineer', 'Acme', 'acme', 'https://x', 'LinkedIn', 'acme|devops engineer', now())")
     db.execute("INSERT INTO followups (id, thread_id, company, kind, summary, action, received_at, due_at) "
                "VALUES ('gm-1','1','Acme','interview','Wants a call','Reply with times', now(), now() - interval '1 day')")
-    c = TestClient(app)
+    c = admin_client
     for path in ["/", "/jobs/linkedin--1", "/followups", "/apps", "/runs", "/settings", "/?status=new&source=LinkedIn&q=dev&remote=1&min_pay=100000&sort=pay"]:
         r = c.get(path)
         assert r.status_code == 200, (path, r.text[:500])

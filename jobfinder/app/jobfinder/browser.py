@@ -11,7 +11,13 @@ import re
 from .sources.base import UA, SiteBlocked, log
 
 DATA = pathlib.Path(os.environ.get("DATA_DIR", "/data"))
-PROFILES = DATA / "browser"
+
+
+def profiles() -> pathlib.Path:
+    """The current account's browser profiles (one per site)."""
+    from .users import data_dir
+
+    return data_dir() / "browser"
 
 SITES = {
     "linkedin": {
@@ -66,8 +72,9 @@ class LoginInProgress(Exception):
 @contextlib.contextmanager
 def profile_lock(site: str, wait: bool = False):
     """The login browser and the scanner must not open the same profile at once."""
-    PROFILES.mkdir(parents=True, exist_ok=True)
-    path = PROFILES / f"{site}.lock"
+    folder = profiles()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{site}.lock"
     with open(path, "w") as fh:
         try:
             fcntl.flock(fh, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -116,7 +123,7 @@ class Browsers:
         if site not in self._contexts:
             self._stack.enter_context(profile_lock(site, wait=wait_for_lock))
             self._contexts[site] = self._pw.chromium.launch_persistent_context(
-                str(PROFILES / site), headless=self.headless, user_agent=UA, locale="en-US",
+                str(profiles() / site), headless=self.headless, user_agent=UA, locale="en-US",
                 viewport={"width": 1366, "height": 900},
             )
         return self._contexts[site]

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in · Job Finder</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --muted:#667085; --line:#e4e7ec; --accent:#2457d6; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#101318; --card:#181c23; --ink:#e6e9ef; --muted:#98a2b3; --line:#2a303a; --accent:#7aa2ff; --bad:#f97066; } }
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink) }
+  .card { width:min(360px, 92vw); background:var(--card); border:1px solid var(--line); border-radius:12px; padding:24px }
+  h1 { font-size:20px; margin:0 0 4px } p.sub { color:var(--muted); margin:0 0 18px }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px }
+  input { width:100%; font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px 10px }
+  input:focus { outline:2px solid var(--accent); outline-offset:1px }
+  button { width:100%; margin-top:18px; font:inherit; cursor:pointer; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; padding:8px 10px }
+  .msg { padding:8px 10px; border-radius:6px; border:1px solid var(--bad); color:var(--bad); margin-bottom:10px }
+  code { font-size:12px; background:var(--bg); padding:1px 4px; border-radius:4px }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>Job Finder</h1>
+  <p class="sub">Log in to see your jobs.</p>
+  {% if msg %}<div class="msg" role="alert">{{ msg }}</div>{% endif %}
+  {% if not has_accounts %}
+  <div class="msg">No accounts exist yet. Set <code>ADMIN_USER</code> and <code>ADMIN_PASSWORD</code> in
+    <code>/root/.secrets/JobFinder.env</code>, then run <code>./JobFinder.sh</code> again.</div>
+  {% endif %}
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label for="username">Username</label>
+    <input id="username" name="username" autocomplete="username" autocapitalize="none" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Log in</button>
+  </form>
+</main>
+</body>
+</html>

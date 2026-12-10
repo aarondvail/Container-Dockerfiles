@@ -68,7 +68,15 @@
 #  Passwords are used for that request only and never stored. CAPTCHAs and
 #  human checks are reported ("check_required"), never worked around.
 #
-#  OTHER API (header X-Api-Key: $JOBFINDER_API_KEY, or Authorization: Bearer)
+#  ACCOUNTS
+#  --------
+#  Every page needs a login (/login). Each account has its own jobs, follow-ups,
+#  applications, searches, job board sign-ins, Gmail, Telegram and API keys
+#  (one PostgreSQL schema per account; accounts, sessions and keys in schema auth).
+#  ADMIN_USER / ADMIN_PASSWORD create the admin on start; admins add users under
+#  Users, or:  docker exec -it JobFinder jobfinder adduser <name> [--admin]
+#
+#  OTHER API (header X-Api-Key: <key from Account>, or Authorization: Bearer)
 #  ---------------------------------------------------------------------------
 #    GET  /api/status            last run, open/overdue follow-ups, sign-ins, Gmail
 #    POST /api/scan              run a scan now
@@ -79,7 +87,9 @@
 #
 #  COMMANDS
 #  --------
-#    docker exec JobFinder jobfinder scan              scan now, print summary
+#    docker exec JobFinder jobfinder scan [--user bob] scan now, print summary
+#    docker run --rm --network <pg-net> -e DATABASE_URL -e PGPASSWORD <image> dbcheck
+#                                                      test the database connection step by step
 #    docker exec -it JobFinder jobfinder signin dice   sign in from the terminal
 #    docker exec -it JobFinder jobfinder gmail-auth    connect Gmail (or use /gmail)
 #    docker exec JobFinder jobfinder telegram-test
@@ -89,10 +99,14 @@
 #  ENVIRONMENT
 #  -----------
 #    DATABASE_URL         postgresql://jobfinder:<pw>@<pg-container>:5432/jobfinder
-#    JOBFINDER_API_KEY    key for /api/* (unset = API open like the web UI)
-#    WEB_USER/WEB_PASSWORD  basic auth for the web UI (unset = open; keep it on localhost)
-#    TELEGRAM_BOT_TOKEN   optional; also settable in the UI (env wins)
-#    <SITE>_EMAIL / <SITE>_PASSWORD   optional: LINKEDIN_, INDEED_, DICE_ — used by
+#    ADMIN_USER/ADMIN_PASSWORD  admin account, created on start (env password wins;
+#                         falls back to the older WEB_USER/WEB_PASSWORD)
+#    JOBFINDER_API_KEY    optional extra API key acting as ADMIN_USER
+#    COOKIE_SECURE=1      https-only login cookie (behind an https proxy)
+#    SESSION_DAYS=14      how long an unused login lasts
+#    PGPASSWORD           database password (kept out of DATABASE_URL by the script)
+#    TELEGRAM_BOT_TOKEN   optional, ADMIN_USER only; also settable in the UI (env wins)
+#    <SITE>_EMAIL / <SITE>_PASSWORD   optional, ADMIN_USER only: LINKEDIN_, INDEED_, DICE_ — used by
 #                         /signin and by "password mode" re-sign-in during scans
 #    ANTHROPIC_API_KEY    optional: sort recruiter replies with Claude
 #    ANTHROPIC_MODEL      default claude-haiku-5-5
@@ -136,7 +150,7 @@ COPY jobfinder/app /app
 RUN printf '#!/bin/sh\nexec python3 -m jobfinder.cli "$@"\n' > /usr/local/bin/jobfinder \
  && chmod 0755 /usr/local/bin/jobfinder \
  && mkdir -p /data && chmod 0777 /data \
- && python3 -c "import jobfinder.cli, jobfinder.web.main, jobfinder.scanner, jobfinder.logins"   # import smoke test
+ && python3 -c "import jobfinder.cli, jobfinder.web.main, jobfinder.scanner, jobfinder.logins, jobfinder.users"   # import smoke test
 
 # web UI + API; default port, override at run time with -e PORT=<n>
 EXPOSE 8080

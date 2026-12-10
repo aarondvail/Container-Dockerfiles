@@ -19,6 +19,7 @@ CAPTCHA or human check: those are reported as "check_required".
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import json
 import os
 import queue
@@ -26,8 +27,8 @@ import re
 import threading
 import time
 
-from . import db
-from .browser import PROFILES, SITES, Browsers, LoginInProgress, challenge_on, is_signed_in, profile_lock
+from . import db, users
+from .browser import SITES, profiles, Browsers, LoginInProgress, challenge_on, is_signed_in, profile_lock
 from .rules import now
 from .sources.base import UA, log
 
@@ -54,6 +55,10 @@ def login_rows() -> dict[str, dict]:
 
 
 def credentials(site: str) -> tuple[str | None, str | None]:
+    """<SITE>_EMAIL / <SITE>_PASSWORD from the environment. They belong to the ADMIN_USER account only;
+    other accounts type their email and password at sign-in (passwords are never stored)."""
+    if not users.is_env_owner():
+        return None, None
     p = site.upper()
     return os.environ.get(f"{p}_EMAIL"), os.environ.get(f"{p}_PASSWORD")
 
@@ -196,9 +201,18 @@ class LoginManager:
         self._q: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
         self._pw = None
-        self.sessions: dict[str, dict] = {}
-        self.last: dict[str, dict] = {}
+        self._sessions: dict[str, dict[str, dict]] = {}   # account schema -> site -> open sign-in
+        self._last: dict[str, dict[str, dict]] = {}
         self._start_lock = threading.Lock()
+
+    # Each account has its own sign-ins and browser profiles; these resolve to the account of the call.
+    @property
+    def sessions(self) -> dict[str, dict]:
+        return self._sessions.setdefault(users.schema(), {})
+
+    @property
+    def last(self) -> dict[str, dict]:
+        return self._last.setdefault(users.schema(), {})
 
     def _ensure(self):
         with self._start_lock:
@@ -209,7 +223,7 @@ class LoginManager:
     def call(self, fn, *args, timeout: int = 180):
         self._ensure()
         fut: concurrent.futures.Future = concurrent.futures.Future()
-        self._q.put((fn, args, fut))
+        self._q.put((contextvars.copy_context(), fn, args, fut))   # runs as the calling account
         return fut.result(timeout=timeout)
 
     def _loop(self):
@@ -218,12 +232,12 @@ class LoginManager:
         self._pw = sync_playwright().start()
         while True:
             try:
-                fn, args, fut = self._q.get(timeout=30)
+                cv, fn, args, fut = self._q.get(timeout=30)
             except queue.Empty:
                 self._expire()
                 continue
             try:
-                fut.set_result(fn(*args))
+                fut.set_result(cv.run(fn, *args))
             except Exception as e:  # report to the caller
                 fut.set_exception(e)
 
@@ -237,7 +251,7 @@ class LoginManager:
         lock.__enter__()   # raises LoginInProgress when a scan is using this profile
         try:
             ctx = self._pw.chromium.launch_persistent_context(
-                str(PROFILES / site), headless=True, user_agent=UA, locale="en-US", viewport={"width": 1280, "height": 900})
+                str(profiles() / site), headless=True, user_agent=UA, locale="en-US", viewport={"width": 1280, "height": 900})
         except Exception:
             lock.__exit__(None, None, None)
             raise
@@ -256,10 +270,12 @@ class LoginManager:
             s["lock"].__exit__(None, None, None)
 
     def _expire(self):
-        for site, s in list(self.sessions.items()):
-            if time.time() - s["touched"] > IDLE_SECONDS:
-                log.info("closing idle %s sign-in", site)
-                self._close(site)
+        for schema, sessions in list(self._sessions.items()):
+            for site, s in list(sessions.items()):
+                if time.time() - s["touched"] > IDLE_SECONDS:
+                    log.info("closing idle %s sign-in (%s)", site, schema)
+                    with users.use({"schema_name": schema, "username": schema}):
+                        self._close(site)
 
     def _finish(self, site: str, state: str, message: str) -> dict:
         s = self.sessions.get(site)

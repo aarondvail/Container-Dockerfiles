@@ -5,15 +5,21 @@
 #   ./JobFinder.sh                 full redeploy (pull image, recreate container)
 #   PORT=9090 HOST_PORT=9090 ./JobFinder.sh   redeploy on other ports (see "Ports" below)
 #   ./JobFinder.sh createdb        one time: create the jobfinder user + database in your Postgres container
-#   ./JobFinder.sh signin <site>   sign in to linkedin | indeed | dice in this terminal (email, password, code)
-#   ./JobFinder.sh gmail           connect Gmail read-only in this terminal (or use the web page /gmail)
-#   ./JobFinder.sh scan            run a scan now and print the summary
+#   ./JobFinder.sh signin <site> [user]  sign in to linkedin | indeed | dice in this terminal (email, password, code)
+#   ./JobFinder.sh gmail [user]    connect Gmail read-only in this terminal (or use the web page /gmail)
+#   ./JobFinder.sh scan [user]     run a scan now and print the summary
+#   ./JobFinder.sh users           list accounts
+#   ./JobFinder.sh adduser <name> [--admin]   create an account (asks for its password)
+#   ./JobFinder.sh passwd <name>   set an account's password
+#   [user] defaults to ADMIN_USER; every account has its own jobs, sign-ins, Gmail, Telegram and API keys.
 #   ./JobFinder.sh logs            follow the logs
+#   ./JobFinder.sh dbcheck         test the Postgres connection step by step (DNS, TCP, login, schema)
 #
 # Secrets for this script live outside it (chmod 600): /root/.secrets/JobFinder.env
 #   JOBFINDER_DB_PASSWORD=...      (openssl rand -hex 24) password for the jobfinder Postgres user
-#   JOBFINDER_API_KEY=...          (openssl rand -hex 24) for /api/* (X-Api-Key header)
-#   WEB_PASSWORD=...               optional basic-auth password for the web UI (user: WEB_USER, default admin)
+#   ADMIN_USER / ADMIN_PASSWORD    the admin account, created on start (the password here always wins,
+#                                  so changing it and redeploying also resets a forgotten one)
+#   JOBFINDER_API_KEY=...          optional extra API key for ADMIN_USER (users make their own keys under Account)
 #   TELEGRAM_BOT_TOKEN=...         optional; can also be set in the web UI
 #   LINKEDIN_EMAIL / LINKEDIN_PASSWORD, INDEED_..., DICE_...   optional, for /signin and automatic re-sign-in
 #   ANTHROPIC_API_KEY=...          optional: sort recruiter replies with Claude
@@ -29,6 +35,9 @@ if [ -f "$TG_LIB" ]; then . "$TG_LIB"; else notify() { :; }; fi
 SECRETS_FILE="/root/.secrets/JobFinder.env"
 if [ -f "$SECRETS_FILE" ]; then set -a; . "$SECRETS_FILE"; set +a; else echo "Missing $SECRETS_FILE" >&2; exit 1; fi
 if [ -z "$JOBFINDER_DB_PASSWORD" ]; then echo "Set JOBFINDER_DB_PASSWORD in $SECRETS_FILE" >&2; exit 1; fi
+if [ -z "${ADMIN_PASSWORD:-$WEB_PASSWORD}" ] && [ -z "${1:-}" ]; then
+    echo "Note: ADMIN_USER / ADMIN_PASSWORD aren't set in $SECRETS_FILE, so no admin account will be created." >&2
+fi
 
 DockerDataHome=/opt/port
 ContainerName=JobFinder
@@ -52,7 +61,33 @@ PgDb=jobfinder
 PgUser=jobfinder
 ContDataHome=$DockerDataHome/$ContainerName
 DefaultMounts="-v /etc/localtime:/etc/localtime:ro -e TZ=America/New_York"
-export DATABASE_URL="postgresql://$PgUser:$JOBFINDER_DB_PASSWORD@$PgContainer:$PgPort/$PgDb"
+# The password travels separately as PGPASSWORD, so characters like @ : / # in it can't break the URL.
+export DATABASE_URL="postgresql://$PgUser@$PgContainer:$PgPort/$PgDb"
+export PGPASSWORD="$JOBFINDER_DB_PASSWORD"
+
+# Checks that the Postgres container exists, runs, and is attached to PgNetwork.
+check_pg() {
+    if ! docker network inspect $PgNetwork >/dev/null 2>&1; then
+        echo "Docker network $PgNetwork not found - set PgNetwork to the network $PgContainer is on:" >&2
+        echo "  docker inspect $PgContainer --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}'" >&2
+        return 1
+    fi
+    local nets
+    if ! nets=$(docker inspect "$PgContainer" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null); then
+        echo "No container named $PgContainer - set PgContainer to your Postgres container's name (docker ps)." >&2
+        return 1
+    fi
+    if [ "$(docker inspect "$PgContainer" --format '{{.State.Running}}')" != "true" ]; then
+        echo "$PgContainer isn't running - start it first." >&2
+        return 1
+    fi
+    case " $nets " in
+        *" $PgNetwork "*) ;;
+        *)  echo "$PgContainer is on: $nets- but not on $PgNetwork, so Job Finder can't reach it by name." >&2
+            echo "  Either set PgNetwork to one of those (not 'bridge'), or run: docker network connect $PgNetwork $PgContainer" >&2
+            return 1 ;;
+    esac
+}
 
 case "${1:-}" in
     createdb)
@@ -69,33 +104,39 @@ SQL
         echo "Database $PgDb and user $PgUser are ready in $PgContainer."
         exit 0 ;;
     signin)
-        exec docker exec -it $ContainerName jobfinder signin "${2:?usage: $0 signin linkedin|indeed|dice}" ;;
+        exec docker exec -it $ContainerName jobfinder signin "${2:?usage: $0 signin linkedin|indeed|dice [user]}" ${3:+--user "$3"} ;;
     gmail)
-        exec docker exec -it $ContainerName jobfinder gmail-auth ;;
+        exec docker exec -it $ContainerName jobfinder gmail-auth ${2:+--user "$2"} ;;
     scan)
-        exec docker exec $ContainerName jobfinder scan ;;
+        exec docker exec $ContainerName jobfinder scan ${2:+--user "$2"} ;;
+    users)
+        exec docker exec $ContainerName jobfinder users ;;
+    adduser)
+        exec docker exec -it $ContainerName jobfinder adduser "${2:?usage: $0 adduser <name> [--admin]}" ${3:+"$3"} ;;
+    passwd)
+        exec docker exec -it $ContainerName jobfinder passwd "${2:?usage: $0 passwd <name>}" ;;
     logs)
         exec docker logs -f $ContainerName ;;
+    dbcheck)
+        # Tests the connection from a throwaway container on PgNetwork, so it works even when JobFinder won't start.
+        check_pg || exit 1
+        exec docker run --rm --network $PgNetwork -e DATABASE_URL -e PGPASSWORD $ImageName dbcheck ;;
     "") ;;
     *)
-        echo "Unknown option $1 (createdb | signin <site> | gmail | scan | logs)" >&2; exit 2 ;;
+        echo "Unknown option $1 (createdb | dbcheck | signin <site> [user] | gmail [user] | scan [user] | users | adduser <name> | passwd <name> | logs)" >&2; exit 2 ;;
 esac
 
 mkdir -p $ContDataHome/data
 chown $PUID:$PGID $ContDataHome/data
 
-if ! docker network inspect $PgNetwork >/dev/null 2>&1; then
-    echo "Docker network $PgNetwork not found - set PgNetwork to the network $PgContainer is on:" >&2
-    echo "  docker inspect $PgContainer --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}'" >&2
-    exit 1
-fi
+check_pg || exit 1
 
 docker container stop $ContainerName
 docker container rm $ContainerName
 docker image pull $ImageName
 
 # --- jobfinder: web UI + API ($PORT), scheduler, Telegram bot; Chromium needs --shm-size ---
-ContainerMounts="--user $PUID:$PGID --network $PgNetwork --shm-size=1g -p $WebBind:$PORT -e PORT -v $ContDataHome/data:/data -e DATABASE_URL -e JOBFINDER_API_KEY -e WEB_USER -e WEB_PASSWORD -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
+ContainerMounts="--user $PUID:$PGID --network $PgNetwork --shm-size=1g -p $WebBind:$PORT -e PORT -v $ContDataHome/data:/data -e DATABASE_URL -e PGPASSWORD -e JOBFINDER_API_KEY -e ADMIN_USER -e ADMIN_PASSWORD -e WEB_USER -e WEB_PASSWORD -e COOKIE_SECURE -e SESSION_DAYS -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
 echo docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 
@@ -108,6 +149,8 @@ for i in $(seq 1 30); do
     fi
     sleep 3
 done
-echo "Job Finder didn't answer on $CheckUrl/healthz - check: docker logs $ContainerName" >&2
+echo "Job Finder didn't answer on $CheckUrl/healthz. Last log lines:" >&2
+docker logs --tail 15 $ContainerName >&2
+echo "For a database problem, run: $0 dbcheck" >&2
 notify "${ContainerName} restart FAILED (no answer on /healthz)"
 exit 1

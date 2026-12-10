@@ -52,8 +52,8 @@ def fake_site(fresh_db, monkeypatch, tmp_path):
     monkeypatch.setitem(browser.SITES, "linkedin", {
         "home": base, "login": base + "/login", "check": base + "/feed/",
         "login_url": re.compile(r"/(login|after-password)"), "cookie": "li_at"})
-    monkeypatch.setattr(browser, "PROFILES", tmp_path)
-    monkeypatch.setattr(logins, "PROFILES", tmp_path)
+    monkeypatch.setattr(browser, "profiles", lambda: tmp_path)
+    monkeypatch.setattr(logins, "profiles", lambda: tmp_path)
     yield base
     srv.shutdown()
 
@@ -62,7 +62,6 @@ def test_password_then_code_via_api(fake_site, monkeypatch):
     monkeypatch.setenv("JOBFINDER_API_KEY", "k")
     from jobfinder.web import main
 
-    monkeypatch.setattr(main, "API_KEY", "k")
     c = TestClient(main.app)
     assert c.post("/api/logins/linkedin/start", json={"email": "a@b.c", "password": "pw"}).status_code == 401
     h = {"X-Api-Key": "k"}
