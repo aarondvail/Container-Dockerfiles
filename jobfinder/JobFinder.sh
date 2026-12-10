@@ -42,8 +42,8 @@ fi
 DockerDataHome=/opt/port
 ContainerName=JobFinder
 ImageName=containerrepo.vail-industries.com/jobfinder:latest
-export PORT="${PORT:-8080}"                    # app's listen port inside the container
-HOST_PORT="${HOST_PORT:-8088}"                 # published port on the docker host
+export PORT="${PORT:-9090}"                    # app's listen port inside the container
+HOST_PORT="${HOST_PORT:-9090}"                 # published port on the docker host
 HOST_IP="${HOST_IP:-127.0.0.1}"                # localhost only by default
 for p in "$PORT" "$HOST_PORT"; do
     case "$p" in ''|*[!0-9]*) echo "PORT and HOST_PORT must be numbers (got '$p')" >&2; exit 1 ;; esac
