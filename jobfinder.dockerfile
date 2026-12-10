@@ -14,7 +14,7 @@
 #  THE CONTAINER
 #  -------------
 #    jobfinder            THIS image (ENTRYPOINT jobfinder, CMD serve)
-#                           - web UI and JSON API on port 8080
+#                           - web UI and JSON API on $PORT (default 8080)
 #                           - scheduler: scans on the cron set in Settings
 #                           - Telegram bot (notifications + commands)
 #                           - headless Chromium (Playwright) for Indeed, Dice and
@@ -46,7 +46,9 @@
 #    cp jobfinder/JobFinder.env.example /root/.secrets/JobFinder.env && chmod 600 $_ && nano $_
 #    ./JobFinder.sh createdb      one time: user + database in your Postgres container
 #    ./JobFinder.sh               (re)deploy
-#  Web UI: http://127.0.0.1:8088 on the docker host (WebBind in the script).
+#  Web UI: http://127.0.0.1:8088 on the docker host. Change ports with
+#  PORT (listen port in the container) and HOST_PORT / HOST_IP (published on
+#  the host), e.g.  PORT=9090 HOST_PORT=9090 ./JobFinder.sh
 #
 #  SIGN-INS (LinkedIn / Indeed / Dice) — no remote desktop needed
 #  --------------------------------------------------------------
@@ -94,7 +96,8 @@
 #                         /signin and by "password mode" re-sign-in during scans
 #    ANTHROPIC_API_KEY    optional: sort recruiter replies with Claude
 #    ANTHROPIC_MODEL      default claude-haiku-5-5
-#    PORT=8080  DATA_DIR=/data  TZ
+#    PORT                 port the web UI + API listen on (default 8080)
+#    DATA_DIR=/data  TZ
 #  Everything else (phrases, sources, saved searches, schedule, limits, Telegram
 #  events / quiet hours / digest, Gmail alert senders) is set in the web UI and
 #  stored in Postgres.
@@ -135,12 +138,12 @@ RUN printf '#!/bin/sh\nexec python3 -m jobfinder.cli "$@"\n' > /usr/local/bin/jo
  && mkdir -p /data && chmod 0777 /data \
  && python3 -c "import jobfinder.cli, jobfinder.web.main, jobfinder.scanner, jobfinder.logins"   # import smoke test
 
-# 8080 web UI + API
+# web UI + API; default port, override at run time with -e PORT=<n>
 EXPOSE 8080
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s \
-  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4)" || exit 1
+  CMD python3 -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('PORT', '8080'), timeout=4)" || exit 1
 
 ENTRYPOINT ["jobfinder"]
 CMD ["serve"]

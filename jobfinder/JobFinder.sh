@@ -1,8 +1,9 @@
 #!/bin/bash
-# Redeploys Job Finder: one container (web UI + API on 8080, scan scheduler, Telegram bot) that uses
+# Redeploys Job Finder: one container (web UI + API on $PORT, scan scheduler, Telegram bot) that uses
 # your existing PostgreSQL container.
 #
 #   ./JobFinder.sh                 full redeploy (pull image, recreate container)
+#   PORT=9090 HOST_PORT=9090 ./JobFinder.sh   redeploy on other ports (see "Ports" below)
 #   ./JobFinder.sh createdb        one time: create the jobfinder user + database in your Postgres container
 #   ./JobFinder.sh signin <site>   sign in to linkedin | indeed | dice in this terminal (email, password, code)
 #   ./JobFinder.sh gmail           connect Gmail read-only in this terminal (or use the web page /gmail)
@@ -17,6 +18,10 @@
 #   LINKEDIN_EMAIL / LINKEDIN_PASSWORD, INDEED_..., DICE_...   optional, for /signin and automatic re-sign-in
 #   ANTHROPIC_API_KEY=...          optional: sort recruiter replies with Claude
 #   PG_ADMIN_USER / PG_ADMIN_PASSWORD   only for "createdb" (defaults: postgres / none)
+# Ports (set in the environment when you run the script, or in JobFinder.env):
+#   PORT=8080          port the app listens on inside the container (passed to it as -e PORT)
+#   HOST_PORT=8088     port published on the docker host
+#   HOST_IP=127.0.0.1  host address to publish on (0.0.0.0 = all interfaces; set WEB_PASSWORD first)
 # They're passed to docker as "-e NAME" (value taken from this script's environment),
 # so they never appear in the "docker run" lines echoed below.
 TG_LIB="$(dirname "$(readlink -f "$0")")/lib/telegram.sh"
@@ -28,7 +33,15 @@ if [ -z "$JOBFINDER_DB_PASSWORD" ]; then echo "Set JOBFINDER_DB_PASSWORD in $SEC
 DockerDataHome=/opt/port
 ContainerName=JobFinder
 ImageName=containerrepo.vail-industries.com/jobfinder:latest
-WebBind="127.0.0.1:8088"                       # web UI + API on the docker host (localhost only)
+export PORT="${PORT:-8080}"                    # app's listen port inside the container
+HOST_PORT="${HOST_PORT:-8088}"                 # published port on the docker host
+HOST_IP="${HOST_IP:-127.0.0.1}"                # localhost only by default
+for p in "$PORT" "$HOST_PORT"; do
+    case "$p" in ''|*[!0-9]*) echo "PORT and HOST_PORT must be numbers (got '$p')" >&2; exit 1 ;; esac
+    if [ "$p" -lt 1 ] || [ "$p" -gt 65535 ]; then echo "Port $p is out of range (1-65535)" >&2; exit 1; fi
+done
+WebBind="$HOST_IP:$HOST_PORT"                  # web UI + API on the docker host
+if [ "$HOST_IP" = "0.0.0.0" ]; then CheckUrl="http://127.0.0.1:$HOST_PORT"; else CheckUrl="http://$WebBind"; fi
 PUID=1000
 PGID=1000
 # --- your PostgreSQL container ---
@@ -81,20 +94,20 @@ docker container stop $ContainerName
 docker container rm $ContainerName
 docker image pull $ImageName
 
-# --- jobfinder: web UI + API (8080), scheduler, Telegram bot; Chromium needs --shm-size ---
-ContainerMounts="--user $PUID:$PGID --network $PgNetwork --shm-size=1g -p $WebBind:8080 -v $ContDataHome/data:/data -e DATABASE_URL -e JOBFINDER_API_KEY -e WEB_USER -e WEB_PASSWORD -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
+# --- jobfinder: web UI + API ($PORT), scheduler, Telegram bot; Chromium needs --shm-size ---
+ContainerMounts="--user $PUID:$PGID --network $PgNetwork --shm-size=1g -p $WebBind:$PORT -e PORT -v $ContDataHome/data:/data -e DATABASE_URL -e JOBFINDER_API_KEY -e WEB_USER -e WEB_PASSWORD -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
 echo docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 
 # Wait for the health check so a bad DATABASE_URL shows up here, not hours later
 for i in $(seq 1 30); do
-    if curl -fs "http://$WebBind/healthz" >/dev/null 2>&1; then
-        echo "Job Finder is up on http://$WebBind"
+    if curl -fs "$CheckUrl/healthz" >/dev/null 2>&1; then
+        echo "Job Finder is up on http://$WebBind (container port $PORT)"
         notify "${ContainerName} Restarted"
         exit 0
     fi
     sleep 3
 done
-echo "Job Finder didn't answer on http://$WebBind/healthz - check: docker logs $ContainerName" >&2
+echo "Job Finder didn't answer on $CheckUrl/healthz - check: docker logs $ContainerName" >&2
 notify "${ContainerName} restart FAILED (no answer on /healthz)"
 exit 1

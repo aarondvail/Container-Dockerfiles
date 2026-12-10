@@ -13,7 +13,7 @@ nano JobFinder.sh                                       # PgContainer / PgNetwor
 ./JobFinder.sh
 ```
 
-Then open http://127.0.0.1:8088 (`WebBind` in the script). In Settings:
+Then open http://127.0.0.1:8088 (change it with `HOST_PORT` / `HOST_IP`; the app's own listen port is `PORT`, default 8080, e.g. `PORT=9090 HOST_PORT=9090 ./JobFinder.sh`). In Settings:
 
 1. **What to search for:** phrases, sources (Dice included), exclusions.
 2. **Saved searches:** paste search addresses from LinkedIn, Indeed or Dice.

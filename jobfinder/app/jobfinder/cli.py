@@ -1,6 +1,6 @@
 """jobfinder <command>
 
-  serve                  web UI + API (port 8080) and the scan scheduler (the container's default)
+  serve                  web UI + API (port $PORT, default 8080) and the scan scheduler (the container's default)
   scan                   run one scan now and print the summary
   signin <site>          sign in to linkedin | indeed | dice from the terminal (asks for email, password, code)
   cookies <site> <file>  import cookies exported from your own browser (file, or - for stdin)
