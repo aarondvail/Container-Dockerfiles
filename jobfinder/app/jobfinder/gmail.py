@@ -33,16 +33,72 @@ def available() -> bool:
     return token_file().exists()
 
 
+class GmailError(Exception):
+    """A Gmail failure explained for people (no API addresses: Telegram turns those into links that only
+    ever show Google's "Login Required" page when tapped, because the browser has no key)."""
+
+
+RECONNECT = "Reconnect it under Settings → Gmail (Steps 2 and 3)."
+
+
+def explain(e: Exception) -> str:
+    """One readable line for a Gmail API or sign-in error."""
+    import json
+
+    name = e.__class__.__name__
+    if name == "RefreshError" or "invalid_grant" in str(e):
+        return ("Google ended Job Finder's Gmail access. That happens every 7 days while the Google Cloud app is "
+                "External and in Testing (publish it, or use Internal), or after a password change or removed access. "
+                + RECONNECT)
+    status = getattr(getattr(e, "resp", None), "status", None)
+    reason, message = "", ""
+    content = getattr(e, "content", b"") or b""
+    try:
+        err = json.loads(content.decode("utf-8", "replace")).get("error", {})
+        message = err.get("message", "")
+        reason = ((err.get("errors") or [{}])[0].get("reason") or err.get("status") or "")
+    except (ValueError, AttributeError):
+        message = str(e)
+    status = int(status) if status else None
+    if status == 401:
+        return f"Gmail didn't accept Job Finder's key ({message or reason}). " + RECONNECT
+    if status == 403 and ("accessNotConfigured" in reason or "has not been used" in message or "disabled" in message):
+        return ("The Gmail API is turned off in your Google Cloud project. Turn it on (Google Cloud → APIs & Services → "
+                "Library → Gmail API → Enable), wait a few minutes, then run a scan.")
+    if status == 403 and "insufficient" in (reason + message).lower():
+        return "Job Finder's Gmail connection can't read mail. " + RECONNECT
+    if status == 429 or "rateLimit" in reason:
+        return "Gmail said to slow down (rate limit). The next scan picks up where this one stopped."
+    if status and status >= 500:
+        return f"Gmail had a problem on its side ({status}). The next scan tries again."
+    return f"Gmail error {status or ''} {reason}: {message}".replace("  ", " ").strip()[:240]
+
+
 def service():
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
 
     creds = Credentials.from_authorized_user_file(str(token_file()), SCOPES)
-    if not creds.valid and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
+    if not creds.valid and creds.refresh_token:
+        try:
+            creds.refresh(Request())
+        except Exception as e:
+            raise GmailError(explain(e)) from e
         token_file().write_text(creds.to_json())
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
+
+
+def _run(request):
+    """Executes an API request with retries for rate limits and Google-side errors; errors come out readable."""
+    try:
+        return request.execute(num_retries=3)
+    except GmailError:
+        raise
+    except Exception as e:
+        if getattr(getattr(e, "resp", None), "status", None) is not None or e.__class__.__name__ == "RefreshError":
+            raise GmailError(explain(e)) from e
+        raise
 
 
 REDIRECT = "http://localhost:8765/"   # nothing needs to listen here: you copy the address the browser ends on
@@ -116,8 +172,8 @@ def search_ids(svc, query: str, limit: int = 150) -> list[str]:
     ids: list[str] = []
     token = None
     while len(ids) < limit:
-        resp = svc.users().threads().list(userId="me", q=query, maxResults=min(100, limit - len(ids)),
-                                          pageToken=token).execute()
+        resp = _run(svc.users().threads().list(userId="me", q=query, maxResults=min(100, limit - len(ids)),
+                                               pageToken=token))
         ids += [t["id"] for t in resp.get("threads", [])]
         token = resp.get("nextPageToken")
         if not token:
@@ -161,7 +217,15 @@ def _msg(m: dict) -> dict:
 
 
 def get_thread(svc, thread_id: str) -> dict:
-    t = svc.users().threads().get(userId="me", id=thread_id, format="full").execute()
+    try:
+        t = svc.users().threads().get(userId="me", id=thread_id, format="full").execute(num_retries=3)
+    except Exception as e:
+        if getattr(getattr(e, "resp", None), "status", None) in (404, "404"):
+            t = {}                      # deleted or moved since the search: skip it
+        elif getattr(getattr(e, "resp", None), "status", None) is not None or e.__class__.__name__ == "RefreshError":
+            raise GmailError(explain(e)) from e
+        else:
+            raise
     msgs = [_msg(m) for m in t.get("messages", [])]
     return {"id": thread_id, "messages": msgs, "url": f"https://mail.google.com/mail/u/0/#all/{thread_id}"}
 

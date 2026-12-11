@@ -155,3 +155,58 @@ def test_pages_show_local_time(admin_client, tz):
     r = admin_client.post("/settings/schedule", data={"cron": "0 9 * * *", "timezone": "EDT"}, follow_redirects=False)
     assert r.status_code == 303
     assert "UTC" not in admin_client.get("/runs").text
+
+
+# ---- Gmail errors ------------------------------------------------------------------------------------------------
+def _http_error(status, reason, message):
+    import json
+
+    from googleapiclient.errors import HttpError
+
+    class Resp(dict):
+        pass
+
+    resp = Resp(status=str(status)); resp.status = status; resp.reason = reason
+    body = json.dumps({"error": {"code": status, "message": message, "errors": [{"reason": reason}]}}).encode()
+    return HttpError(resp, body, uri="https://gmail.googleapis.com/gmail/v1/users/me/threads/abc?format=full&alt=json")
+
+
+def test_gmail_errors_are_readable():
+    from jobfinder import gmail
+
+    m = gmail.explain(_http_error(401, "required", "Login Required."))
+    assert "Reconnect" in m and "googleapis" not in m
+    m = gmail.explain(_http_error(403, "accessNotConfigured", "Gmail API has not been used in project 123"))
+    assert "Gmail API is turned off" in m
+    assert "slow down" in gmail.explain(_http_error(429, "rateLimitExceeded", "Too many"))
+    assert "on its side" in gmail.explain(_http_error(503, "backendError", "Backend Error"))
+
+    from google.auth.exceptions import RefreshError
+    assert "7 days" in gmail.explain(RefreshError("invalid_grant: Token has been expired or revoked."))
+
+
+def test_get_thread_skips_deleted_and_explains_others():
+    from jobfinder import gmail
+
+    class Req:
+        def __init__(self, err): self.err = err
+        def execute(self, num_retries=0): raise self.err
+
+    class Svc:
+        def __init__(self, err): self.err = err
+        def users(self): return self
+        def threads(self): return self
+        def get(self, **kw): return Req(self.err)
+
+    assert gmail.get_thread(Svc(_http_error(404, "notFound", "Not Found")), "abc")["messages"] == []
+    with pytest.raises(gmail.GmailError) as e:
+        gmail.get_thread(Svc(_http_error(401, "required", "Login Required.")), "abc")
+    assert "googleapis" not in str(e.value)
+
+
+def test_problem_text_drops_google_api_links():
+    from jobfinder.scanner import Scan
+
+    s = Scan.__new__(Scan); s.problems = []
+    s.problem("Checking replies failed: <HttpError 500 when requesting https://gmail.googleapis.com/gmail/v1/x?alt=json>")
+    assert "googleapis" not in s.problems[0] and "(Google API)" in s.problems[0]

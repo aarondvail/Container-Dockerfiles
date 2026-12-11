@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import datetime as dt
 import traceback
 
@@ -48,6 +49,8 @@ class Scan:
     # ---- helpers ---------------------------------------------------------------------------------
     def problem(self, text: str):
         text = text.splitlines()[0][:300] if text else text
+        # Google API addresses only show "Login Required" when tapped in Telegram, so leave them out.
+        text = re.sub(r"https?://\S*googleapis\.com\S*", "(Google API)", text or "")
         log.warning(text)
         if text not in self.problems:
             self.problems.append(text)
@@ -313,7 +316,8 @@ class Scan:
                     fn()
                 except Exception as e:
                     log.debug("%s failed: %s", name, traceback.format_exc())
-                    self.problem(f"{name} failed: {e.__class__.__name__}: {str(e)[:160]}")
+                    self.problem(f"{name} failed: {e}" if isinstance(e, gmail.GmailError)
+                                 else f"{name} failed: {e.__class__.__name__}: {str(e)[:160]}")
             try:
                 pay.backfill()     # stored jobs from before pay was read from descriptions (once each)
             except Exception as e:
@@ -331,7 +335,8 @@ class Scan:
             followups.scan(self.stats, self.problems)
         except Exception as e:
             log.error(traceback.format_exc())
-            self.problem(f"Checking replies in Gmail failed: {e.__class__.__name__}: {str(e)[:160]}")
+            self.problem(f"Checking replies in Gmail failed: {e}" if isinstance(e, gmail.GmailError)
+                         else f"Checking replies in Gmail failed: {e.__class__.__name__}: {str(e)[:160]}")
         since = last["started_at"] if last else now() - dt.timedelta(days=1)
         overdue_now = db.query(
             "SELECT company, action, summary, due_at FROM followups WHERE status='open' AND kind <> 'rejection' "
