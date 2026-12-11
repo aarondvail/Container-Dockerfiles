@@ -9,7 +9,7 @@ import urllib.parse
 from bs4 import BeautifulSoup
 
 from ..browser import goto, scroll_to_bottom
-from ..rules import normalize_type, parse_pay
+from ..rules import extract_pay, normalize_type, parse_pay
 from .base import Job, SiteBlocked, Throttle, get_with_backoff, log
 
 GUEST_SEARCH = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
@@ -126,6 +126,7 @@ def fetch_posting(client, job_id: str, throttle: Throttle, desc_limit: int = 700
         "seniority": crit.get("Seniority level", ""),
         "employment_type": crit.get("Employment type", ""),
         "pay": pay_el.get_text(" ", strip=True) if pay_el else "",
+        "page_text": soup.get_text(" ", strip=True)[:20000],
     }
 
 
@@ -141,9 +142,12 @@ def apply_posting(job: Job, info: dict) -> None:
         job.seniority = [info["seniority"]]
     if info.get("employment_type"):
         job.employment_type = normalize_type(info["employment_type"])
-    if info.get("pay") and job.min_salary is None:
-        job.min_salary, job.max_salary, job.salary_period = parse_pay(info["pay"])
-        job.currency = "USD" if job.min_salary else None
+    if job.min_salary is None:
+        found = extract_pay(info["pay"], card=True) if info.get("pay") else None
+        found = found or extract_pay(info.get("page_text") or "")    # 'Base pay range' or pay in the text
+        if found:
+            job.min_salary, job.max_salary, job.salary_period = found
+            job.currency = "USD"
 
 
 # ---- signed-in -------------------------------------------------------------------------------

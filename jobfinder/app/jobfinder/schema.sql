@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     dedupe_key      TEXT NOT NULL,
     notes           TEXT NOT NULL DEFAULT ''
 );
+-- added later: where the pay came from (listed | description | manual | none); NULL = not looked at yet
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS pay_source TEXT;
 CREATE INDEX IF NOT EXISTS jobs_dedupe_idx  ON jobs (dedupe_key);
 CREATE INDEX IF NOT EXISTS jobs_status_idx  ON jobs (status);
 CREATE INDEX IF NOT EXISTS jobs_found_idx   ON jobs (found_at DESC);

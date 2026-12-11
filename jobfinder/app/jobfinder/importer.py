@@ -203,6 +203,10 @@ def run(data: dict) -> dict:
                            int(last.get("lastReopened") or 0), Jsonb(last.get("bySource") or {}),
                            Jsonb(list(last.get("lastProblems") or []))))
 
+    from . import pay
+
+    pay.backfill()    # read pay out of the imported descriptions
+
     if crit_in:
         crit = db.get_setting("criteria")
         for key in ("queries", "excludeWords", "excludeCompanies", "types"):

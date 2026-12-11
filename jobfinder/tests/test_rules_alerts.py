@@ -113,3 +113,66 @@ def test_dice_alert():
     assert [j.title for j in jobs] == ["Senior DevOps Engineer", "Cloud Platform Engineer"]
     assert jobs[0].company == "Acme Federal" and jobs[0].remote
     assert jobs[1].id == "dice--9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff"
+
+
+def test_extract_pay_from_descriptions():
+    from jobfinder.rules import extract_pay, parse_pay
+
+    cases = {
+        "The annual base salary for this position ranges from $103,500 - $138,000. Eligible for an annual bonus.": (103500, 138000, "annual"),
+        "Salary: 65-75/hr": (65, 75, "hourly"),
+        "Benefits ... 175,000-195,000k Salary": (175000, 195000, "annual"),
+        "Pay:$140-$180/yr DOE": (140000, 180000, "annual"),
+        "$67.00 monthly tech allowance. Base Salary Range $125,200—$187,800 USD": (125200, 187800, "annual"),
+        "Base pay range $175,000.00/yr - $205,000.00/yr": (175000, 205000, "annual"),
+        "California $132,500 to $302,400 Colorado $132,500 to $261,300 Maine $112,900 to $222,500": (112900, 302400, "annual"),
+        "We raised $40 million in Series B funding. Salary $150K - $170K": (150000, 170000, "annual"),
+        "Target compensation: $180k–$215k plus equity": (180000, 215000, "annual"),
+        "Sign-on bonus of $10,000. Salary range $120,000 – $140,000": (120000, 140000, "annual"),
+        "Rate: $70.00 - $75.00 an hour": (70, 75, "hourly"),
+        "compensation of USD 140,000 to 160,000 per year": (140000, 160000, "annual"),
+        "Minimum starting base of $185,000, with upward flexibility": (185000, 185000, "annual"),
+        "401(k) with match up to 50% of your 6% contributions; 3-5 years in AWS": None,
+        "$1,500 home office stipend": None,
+        "We have over 10,000 customers and 2,000 employees.": None,
+    }
+    for text, want in cases.items():
+        assert extract_pay(text) == want, (text, extract_pay(text))
+    assert parse_pay("$120,000 - $150,000 a year") == (120000, 150000, "annual")
+    assert parse_pay("$85/hr") == (85, 85, "hourly")
+    assert parse_pay("") == (None, None, "annual")
+
+
+def test_pay_floor(fresh_db):
+    from fastapi.testclient import TestClient
+
+    from conftest import login
+    from jobfinder import documents, pay
+    from jobfinder.web.main import app
+
+    db = fresh_db
+    for jid, lo, hi, per, desc in [("a", 160000, 180000, "annual", ""), ("b", 90000, 120000, "annual", ""),
+                                   ("c", 70, 75, "hourly", ""), ("d", None, None, "annual", "no pay here"),
+                                   ("e", None, None, "annual", "Salary range $150,000 - $165,000 plus bonus")]:
+        db.execute("INSERT INTO jobs (id, title, company, company_slug, url, source, dedupe_key, min_salary, max_salary, "
+                   "salary_period, description) VALUES (%s, %s, 'Co', 'co', 'https://x', 'LinkedIn', %s, %s, %s, %s, %s)",
+                   (jid, f"Job {jid.upper()}", jid, lo, hi, per, desc))
+    assert pay.backfill() == 1
+    assert db.query_one("SELECT max_salary, pay_source FROM jobs WHERE id='e'") == {"max_salary": 165000, "pay_source": "description"}
+    assert db.query_one("SELECT pay_source FROM jobs WHERE id='d'")["pay_source"] == "none"
+
+    c = login(TestClient(app))
+    c.post("/profile", data={"name": "Me", "pay_base": "170k", "pay_pct": "10", "pay_nopay": "show"})
+    assert pay.settings() == {"base": 170000.0, "maxBelowPct": 10.0, "noPay": "show"}
+    page = c.get("/").text                                     # floor 153,000
+    assert "Job A" in page and "Job E" in page and "Job C" in page and "Job D" in page and "Job B" not in page
+    assert "1 job hidden" in page
+    assert "Job B" in c.get("/?show_below=1").text
+    c.post("/profile", data={"name": "Me", "pay_base": "170,000", "pay_pct": "10", "pay_nopay": "hide"})
+    page = c.get("/").text
+    assert "Job D" not in page and "Job C" in page          # 75/hr x 2080 = 156,000
+    assert {j["id"] for j in c.get("/api/jobs").json()} == {"a", "c", "e"}
+    assert len(c.get("/api/jobs?include_below=true").json()) == 5
+    c.post("/jobs/b/pay", data={"min_pay": "160k", "max_pay": "175k", "period": "annual"})
+    assert db.query_one("SELECT min_salary, pay_source FROM jobs WHERE id='b'") == {"min_salary": 160000, "pay_source": "manual"}
+    assert "Job B" in c.get("/").text

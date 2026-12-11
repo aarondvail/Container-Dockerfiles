@@ -7,7 +7,7 @@ import re
 import urllib.parse
 
 from ..browser import goto, scroll_to_bottom
-from ..rules import age_to_datetime, normalize_type, parse_pay, now
+from ..rules import age_to_datetime, extract_pay, normalize_type, parse_pay, now
 from .base import Job, log
 
 UUID = re.compile(r"/job-detail/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", re.I)
@@ -99,10 +99,10 @@ def fetch_details(page, job: Job, desc_limit: int = 7000) -> None:
         job.description = text.strip()[:desc_limit]
         job.partial = False
     if job.min_salary is None:
-        m = re.search(r"\$[\d,.]+[kK]?(?:\s*[-–]\s*\$?[\d,.]+[kK]?)?(?:\s*(?:per|/|an?)\s*(?:hour|hr|year|yr|annum))?", body)
-        if m:
-            job.min_salary, job.max_salary, job.salary_period = parse_pay(m.group(0))
-            job.currency = "USD" if job.min_salary else None
+        found = extract_pay(body) or extract_pay(job.description or "")
+        if found:
+            job.min_salary, job.max_salary, job.salary_period = found
+            job.currency = "USD"
 
 
 def check_posting(page, url: str) -> str:

@@ -13,6 +13,16 @@
       <button name="status" value="hidden">Hide</button><button name="status" value="new">Back to new</button>
     </form></p>
   {% if app_row %}<p class="small">Application stage: <b>{{ app_row.stage }}</b></p>{% endif %}
+  <details id="top"><summary class="small">Pay: {% if job.max_salary %}<b>${{ '{:,.0f}'.format(job.min_salary or job.max_salary) }}{% if job.max_salary != job.min_salary %}–{{ '{:,.0f}'.format(job.max_salary) }}{% endif %}{{ '/hr' if job.salary_period == 'hourly' else '/yr' }}</b>
+      <span class="small">({{ {'listed': 'listed by the site', 'description': 'read from the description', 'manual': 'set by you'}.get(job.pay_source, 'listed') }})</span>{% else %}not found{% endif %} · edit</summary>
+    <form method="post" action="/jobs/{{ job.id }}/pay" class="row" style="margin-top:6px">
+      <input name="min_pay" value="{{ '{:,.0f}'.format(job.min_salary) if job.min_salary else '' }}" placeholder="Min (e.g. 120k)" size="12">
+      <input name="max_pay" value="{{ '{:,.0f}'.format(job.max_salary) if job.max_salary else '' }}" placeholder="Max" size="12">
+      <select name="period"><option value="annual" {{ 'selected' if job.salary_period != 'hourly' }}>per year</option>
+        <option value="hourly" {{ 'selected' if job.salary_period == 'hourly' }}>per hour</option></select>
+      <button>Save pay</button><span class="small">Leave both empty to clear.</span>
+    </form>
+  </details>
   <form method="post" action="/jobs/{{ job.id }}/status">
     <input type="hidden" name="status" value="{{ job.status }}">
     <label>Notes<textarea name="notes">{{ job.notes }}</textarea></label><button>Save notes</button>

@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import ai, db, documents, gmail, notify, users, vault
+from .. import ai, db, documents, gmail, notify, pay, users, vault
 from ..browser import SITES
 from ..logins import credentials, forget_credentials, manager, save_credentials, saved_credentials
 from ..rules import slug
@@ -82,7 +82,7 @@ def lines(text: str) -> list[str]:
 # ---- jobs --------------------------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 def jobs(request: Request, status: str = "new", source: str = "", q: str = "", remote: str = "",
-         min_pay: int = 0, sort: str = "found", show_paused: str = ""):
+         min_pay: int = 0, sort: str = "found", show_paused: str = "", show_below: str = ""):
     where, params = ["status = %s"], [status]
     if source:
         where.append("source = %s"); params.append(source)
@@ -94,12 +94,21 @@ def jobs(request: Request, status: str = "new", source: str = "", q: str = "", r
         where.append("(salary_period = 'hourly' OR max_salary IS NULL OR max_salary >= %s)"); params.append(min_pay)
     if not show_paused:
         where.append("NOT paused")
-    order = {"found": "found_at DESC", "posted": "posted_at DESC NULLS LAST", "pay": "max_salary DESC NULLS LAST"}.get(sort, "found_at DESC")
+    ps = pay.settings()
+    pay_sql, pay_params = pay.sql_filter(ps)
+    below = 0
+    if pay.floor(ps) is not None:
+        below = db.query_one(f"SELECT count(*) n FROM jobs WHERE {' AND '.join(where)} AND NOT {pay_sql}",
+                             params + pay_params)["n"]
+        if not show_below:
+            where.append(pay_sql); params += pay_params
+    order = {"found": "found_at DESC", "posted": "posted_at DESC NULLS LAST",
+             "pay": "(CASE WHEN salary_period='hourly' THEN max_salary*2080 ELSE max_salary END) DESC NULLS LAST"}.get(sort, "found_at DESC")
     rows = db.query(f"SELECT * FROM jobs WHERE {' AND '.join(where)} ORDER BY {order} LIMIT 300", params)
     counts = {r["status"]: r["n"] for r in db.query("SELECT status, count(*) n FROM jobs GROUP BY status")}
-    return render(request, "jobs.html", jobs=rows, counts=counts,
+    return render(request, "jobs.html", jobs=rows, counts=counts, below=below, pay_floor=pay.floor(ps), pay_cfg=ps,
                   f={"status": status, "source": source, "q": q, "remote": remote, "min_pay": min_pay, "sort": sort,
-                     "show_paused": show_paused})
+                     "show_paused": show_paused, "show_below": show_below})
 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -151,8 +160,9 @@ def _year(v):
 
 @app.get("/profile", response_class=HTMLResponse)
 def profile_page(request: Request, msg: str = ""):
-    return render(request, "profile.html", p=documents.get_profile(), fields=documents.ANSWER_FIELDS, msg=msg,
-                  as_json=json.dumps(documents.get_profile(), indent=2))
+    p = documents.get_profile()
+    return render(request, "profile.html", p=p, fields=documents.ANSWER_FIELDS, msg=msg, pay=pay.settings(p),
+                  floor=pay.floor(pay.settings(p)), as_json=json.dumps(p, indent=2))
 
 
 @app.post("/profile")
@@ -179,6 +189,18 @@ async def profile_save(request: Request):
     p["projects"] = [{**x, "skills": _csv(x["skills"])}
                      for x in _indexed(form, "proj", ("name", "context", "dates", "link", "description", "skills")) if x["name"]]
     p["accomplishments"] = [{**a, "skills": _csv(a["skills"])} for a in _indexed(form, "acc", ("text", "role", "skills")) if a["text"]]
+    def money(v):
+        v = (v or "").replace(",", "").replace("$", "").strip().lower()
+        try:
+            return float(v.rstrip("k")) * (1000 if v.endswith("k") else 1) if v else None
+        except ValueError:
+            return None
+    try:
+        pct = float(form.get("pay_pct") or 10)
+    except ValueError:
+        pct = 10.0
+    p["pay"] = {"base": money(form.get("pay_base")), "maxBelowPct": max(0.0, min(100.0, pct)),
+                "noPay": "hide" if form.get("pay_nopay") == "hide" else "show"}
     answers = {k: (form.get(f"ans-{k}") or "").strip() for k, _, _ in documents.ANSWER_FIELDS}
     answers["custom"] = [x for x in _indexed(form, "qa", ("q", "a")) if x["q"]]
     p["answers"] = answers
@@ -194,7 +216,7 @@ async def profile_save(request: Request):
     if add:
         # Show the empty row without saving it yet (empty rows are dropped on save).
         return render(request, "profile.html", p=p, fields=documents.ANSWER_FIELDS, msg="Fill in the new row, then Save profile.",
-                      as_json=json.dumps(p, indent=2), anchor=add)
+                      pay=pay.settings(p), floor=pay.floor(pay.settings(p)), as_json=json.dumps(p, indent=2), anchor=add)
     await run_in_threadpool(documents.save_profile, p)
     return RedirectResponse("/profile?msg=Saved.", status_code=303)
 
@@ -308,6 +330,28 @@ def job_document(job_id: str, kind: str, ext: str):
                         headers={"Content-Disposition": f'attachment; filename="{documents.filename(kind, job, "txt")}"'})
     data = documents.resume_docx(r["resume"]) if kind == "resume" else documents.text_docx("Cover letter", text)
     return _docx(data, documents.filename(kind, job))
+
+
+@app.post("/jobs/{job_id}/pay")
+def job_pay(job_id: str, min_pay: str = Form(""), max_pay: str = Form(""), period: str = Form("annual")):
+    """Set or clear a job's pay by hand (when the posting shows it but the scan missed it)."""
+    def num(v):
+        v = (v or "").replace(",", "").replace("$", "").strip().lower()
+        if not v:
+            return None
+        mult = 1000 if v.endswith("k") else 1
+        try:
+            return float(v.rstrip("k")) * mult
+        except ValueError:
+            return None
+    lo, hi = num(min_pay), num(max_pay)
+    if lo is None and hi is None:
+        db.execute("UPDATE jobs SET min_salary=NULL, max_salary=NULL, pay_source='none' WHERE id=%s", (job_id,))
+    else:
+        lo, hi = lo if lo is not None else hi, hi if hi is not None else lo
+        db.execute("UPDATE jobs SET min_salary=%s, max_salary=%s, salary_period=%s, currency='USD', pay_source='manual' "
+                   "WHERE id=%s", (min(lo, hi), max(lo, hi), "hourly" if period == "hourly" else "annual", job_id))
+    return _job_done(job_id, "Pay saved.", "top")
 
 
 @app.post("/jobs/{job_id}/status")
@@ -798,9 +842,16 @@ def api_scan():
 
 
 @app.get("/api/jobs")
-def api_jobs(status: str = "new", limit: int = 50, source: str = ""):
-    sql = "SELECT * FROM jobs WHERE status=%s" + (" AND source=%s" if source else "") + " ORDER BY found_at DESC LIMIT %s"
-    return db.query(sql, (status, source, min(limit, 500)) if source else (status, min(limit, 500)))
+def api_jobs(status: str = "new", limit: int = 50, source: str = "", include_below: bool = False):
+    """include_below=true also returns jobs under the pay floor set in Profile."""
+    where, params = ["status=%s"], [status]
+    if source:
+        where.append("source=%s"); params.append(source)
+    if not include_below:
+        clause, extra = pay.sql_filter()
+        where.append(clause); params += extra
+    return db.query(f"SELECT * FROM jobs WHERE {' AND '.join(where)} ORDER BY found_at DESC LIMIT %s",
+                    params + [min(limit, 500)])
 
 
 @app.post("/api/jobs/{job_id}/status")

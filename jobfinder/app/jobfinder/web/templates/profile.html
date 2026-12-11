@@ -22,6 +22,21 @@
   <label>Professional summary<textarea name="summary" rows="5">{{ p.summary }}</textarea></label>
 </div>
 
+<div class="card" id="pay">
+  <h2>Pay</h2>
+  <p class="small">Jobs whose pay tops out too far below your base salary are hidden from the Jobs list, the API and Telegram
+    (the Jobs list has a switch to show them). Hourly rates count as rate × 2,080 hours.</p>
+  <div class="grid">
+    <label>My base salary (per year)<input name="pay_base" value="{{ '{:,.0f}'.format(pay.base) if pay.base else '' }}" placeholder="e.g. 150,000 or 150k" style="width:100%"></label>
+    <label>Hide jobs paying more than this % below it<input name="pay_pct" type="number" min="0" max="100" step="1" value="{{ '%g' % pay.maxBelowPct }}" style="width:100%"></label>
+    <label>Jobs that don't list pay
+      <select name="pay_nopay" style="width:100%"><option value="show" {{ 'selected' if pay.noPay == 'show' }}>Show them</option>
+        <option value="hide" {{ 'selected' if pay.noPay == 'hide' }}>Hide them</option></select></label>
+  </div>
+  <p class="small">{% if floor %}Showing jobs whose top of range is at least <b>${{ '{:,.0f}'.format(floor) }}</b> a year
+    (≈ ${{ '{:,.2f}'.format(floor / 2080) }}/hr).{% else %}No base salary set, so no jobs are hidden for pay.{% endif %}</p>
+</div>
+
 <div class="card">
   <h2>Skills</h2>
   <label>Skills section of your résumé <span class="small">(one group per line: <code>Group: item, item, item</code>. Tailoring reorders these but never adds to them.)</span>

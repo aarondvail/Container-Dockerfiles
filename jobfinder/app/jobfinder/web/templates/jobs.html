@@ -12,6 +12,7 @@
     <input name="min_pay" type="number" step="5000" value="{{ f.min_pay or '' }}" placeholder="Min pay" style="width:110px">
     <label class="inline"><input type="checkbox" name="remote" value="1" {{ 'checked' if f.remote }}> Remote</label>
     <label class="inline"><input type="checkbox" name="show_paused" value="1" {{ 'checked' if f.show_paused }}> Show paused</label>
+    {% if pay_floor %}<label class="inline"><input type="checkbox" name="show_below" value="1" {{ 'checked' if f.show_below }}> Show below my pay floor</label>{% endif %}
     <select name="sort">
       <option value="found" {{ 'selected' if f.sort == 'found' }}>Newest found</option>
       <option value="posted" {{ 'selected' if f.sort == 'posted' }}>Newest posted</option>
@@ -19,6 +20,9 @@
     </select>
     <button>Filter</button>
   </form>
+  {% if pay_floor %}<p class="small" style="margin:8px 0 0">Pay floor ${{ '{:,.0f}'.format(pay_floor) }}/yr from your
+    <a href="/profile#pay">Profile</a>{% if pay_cfg.noPay == 'hide' %}, jobs without listed pay hidden{% endif %}.
+    {% if below and not f.show_below %}{{ below }} job{{ 's' if below != 1 }} hidden.{% elif f.show_below and below %}{{ below }} below the floor shown, marked <span class="pill warn">below floor</span>.{% endif %}</p>{% endif %}
 </div>
 <div class="card">
   <table>
@@ -27,7 +31,9 @@
     <tr>
       <td><a href="/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="small">{{ j.company }}{% if j.watched_company %} <span class="pill warn">watched</span>{% endif %}{% if j.paused %} <span class="pill">paused</span>{% endif %}</span></td>
       <td class="small">{{ j.location|join(', ') }}{% if j.remote %} <span class="pill ok">remote</span>{% endif %}</td>
-      <td class="small">{% if j.max_salary %}${{ '{:,.0f}'.format(j.min_salary or j.max_salary) }}{% if j.max_salary != j.min_salary %}–{{ '{:,.0f}'.format(j.max_salary) }}{% endif %}{% if j.salary_period == 'hourly' %}/hr{% endif %}{% endif %}</td>
+      <td class="small">{% if j.max_salary %}${{ '{:,.0f}'.format(j.min_salary or j.max_salary) }}{% if j.max_salary != j.min_salary %}–{{ '{:,.0f}'.format(j.max_salary) }}{% endif %}{% if j.salary_period == 'hourly' %}/hr{% endif %}{% endif %}
+        {% if j.pay_source == 'description' %}<br><span class="small" title="Read from the posting's text">from description</span>{% endif %}
+        {% if f.show_below and pay_floor and j.max_salary and ((j.max_salary * 2080) if j.salary_period == 'hourly' else j.max_salary) < pay_floor %}<br><span class="pill warn">below floor</span>{% endif %}</td>
       <td class="small">{{ j.source }}{% if j.alert_name %}<br>alert: {{ j.alert_name }}{% elif j.search_name %}<br>{{ j.search_name }}{% endif %}</td>
       <td class="small">{{ j.posted_at.strftime('%b %d') if j.posted_at else '' }}</td>
       <td>

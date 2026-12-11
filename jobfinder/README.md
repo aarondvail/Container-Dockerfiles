@@ -48,6 +48,10 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
   for pasted application questions. Everything can be edited and downloaded as Word or text, and each save also writes
   a Word copy under `documents/` in the account's data folder (`/opt/port/JobFinder/data/...` on the host).
   Bigger local models write noticeably better résumés; 14B+ is a good start.
+- **Pay:** when a site doesn't list pay, it's read from the posting's text (ranges, "$X/hr", pay tables by state;
+  bonuses, stipends and funding amounts are skipped). Jobs already stored are re-read once on the next scan. Fix any
+  job's pay by hand on its page. **Profile -> Pay** sets your base salary and how far below it a job may pay before
+  it's hidden from Jobs, the API and Telegram (hourly x 2,080).
 - **Import from the Claude-hosted page:** there, Settings -> Export everything (.json); here, Account -> Import, or
   `./JobFinder.sh import job-finder-export.json [user]`. Safe to repeat.
 
@@ -79,3 +83,48 @@ You can do the same in Telegram: `/signin linkedin` uses the email and password 
 pip install -r jobfinder/requirements.txt playwright pytest && playwright install chromium
 DATABASE_URL=postgresql://…/scratch_db pytest jobfinder/tests       # the tests drop and recreate the schema
 ```
+
+## Changing the logo and its spacing
+
+### Login page spacing
+
+Everything is in `app/jobfinder/web/templates/signin.html`, in the `<style>` block near the top:
+
+```css
+.logo { width:min(320px, 75vw); ... margin:0 auto -36px; ... }
+.card { ... padding:52px 26px 26px; ... }
+```
+
+| To change | Edit | Effect |
+|---|---|---|
+| How far the logo overlaps the box | `-36px` in `.logo { margin:... }` | More negative pulls the logo further down into the box. `0px` means no overlap. |
+| Gap between the logo and "Welcome back" | `52px`, the first number in `.card { padding:... }` | Smaller moves the text up toward the logo. |
+| Logo size | `320px` in `.logo { width:... }` | Bigger or smaller logo. The `75vw` caps it on phones. |
+
+The gap under the logo works out to the box's top padding minus the overlap: 52 − 36 = 16 pixels, plus a few
+pixels of line spacing above "Welcome back" (about 20 in all). If you change the overlap and want the gap to stay
+the same, change the padding by the same amount. For example, `-50px` with `66px` keeps it.
+
+### Menu bar logo
+
+In `app/jobfinder/web/templates/base.html`, change the height in `header .brand img { height:72px; ... }`, and the
+`width` / `height` attributes on the `<img>` a few lines below it to match.
+
+### The images
+
+In `app/jobfinder/web/static/`:
+
+| File | Used for |
+|---|---|
+| `logo.png` | The login page logo |
+| `logo-144.png` | The menu bar logo, made at twice its displayed size so it stays sharp on high-resolution screens |
+| `icon-32.png` | The browser-tab icon |
+| `icon-180.png` | The icon when the page is saved to a phone's home screen |
+
+To use a different logo, replace these files and keep the names (or change the names in `base.html` and
+`signin.html` too). PNGs with a transparent background look best.
+
+### Applying changes
+
+The templates and images are copied into the image when it's built, so after any change rebuild the image
+(`docker build -f jobfinder.dockerfile ...` or the Jenkins job) and run `./JobFinder.sh`.

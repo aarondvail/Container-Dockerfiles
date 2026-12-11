@@ -6,7 +6,7 @@ import re
 import urllib.parse
 
 from ..browser import goto
-from ..rules import normalize_type, parse_pay, slug
+from ..rules import extract_pay, normalize_type, parse_pay, slug
 from .base import Job, log
 
 FAKE_JK = re.compile(r"^0*123456789abcdef|^(?:0123456789abcdef|cdef0123456789ab|89abcdef01234567)$", re.I)
@@ -89,3 +89,10 @@ def fetch_details(page, job: Job, desc_limit: int = 7000) -> None:
     body = page.evaluate("() => document.body.innerText.slice(0, 4000)")
     if re.search(r"this job has expired|no longer available", body, re.I):
         job.closed = True
+    if job.min_salary is None:
+        pay_box = page.evaluate("() => { const e = document.querySelector('#salaryInfoAndJobType, "
+                                "[data-testid=\"jobsearch-OtherJobDetailsContainer\"]'); return e ? e.innerText : ''; }")
+        found = (extract_pay(pay_box, card=True) if pay_box else None) or extract_pay(body) or extract_pay(job.description or "")
+        if found:
+            job.min_salary, job.max_salary, job.salary_period = found
+            job.currency = "USD"

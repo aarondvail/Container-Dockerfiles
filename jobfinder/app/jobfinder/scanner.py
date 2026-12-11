@@ -12,17 +12,18 @@ from .alerts import alert_name, parse_dice, parse_indeed, parse_linkedin
 from .browser import Browsers, LoginInProgress
 from .notify import esc
 from .rules import keep, now
+from . import pay
 from .sources import dice, himalayas, indeed, linkedin
 from .sources.base import Job, SiteBlocked, Throttle, http_client, log
 
 INSERT = """
 INSERT INTO jobs (id, title, company, company_slug, location, remote, min_salary, max_salary, currency, salary_period,
   seniority, employment_type, posted_at, found_at, url, categories, description, partial, source, status,
-  paused, paused_at, alert_name, search_name, watched_company, dedupe_key)
+  paused, paused_at, alert_name, search_name, watched_company, dedupe_key, pay_source)
 VALUES (%(id)s, %(title)s, %(company)s, %(company_slug)s, %(location)s, %(remote)s, %(min_salary)s, %(max_salary)s,
   %(currency)s, %(salary_period)s, %(seniority)s, %(employment_type)s, %(posted_at)s, now(), %(url)s, %(categories)s,
   %(description)s, %(partial)s, %(source)s, 'new', %(paused)s, %(paused_at)s, %(alert_name)s, %(search_name)s,
-  %(watched_company)s, %(dedupe)s)
+  %(watched_company)s, %(dedupe)s, %(pay_source)s)
 ON CONFLICT (id) DO NOTHING
 """
 
@@ -232,8 +233,9 @@ class Scan:
         for j in jobs:
             if j.closed:
                 continue
+            pay_source = pay.fill(j)
             row = {**j.__dict__, "company_slug": j.company_slug, "dedupe": j.dedupe,
-                   "paused_at": now() if j.paused else None}
+                   "paused_at": now() if j.paused else None, "pay_source": pay_source}
             if db.execute(INSERT, row):
                 self.stats["new"] += 1
                 self.stats["by_source"][j.source] = self.stats["by_source"].get(j.source, 0) + 1
@@ -313,6 +315,10 @@ class Scan:
                     log.debug("%s failed: %s", name, traceback.format_exc())
                     self.problem(f"{name} failed: {e.__class__.__name__}: {str(e)[:160]}")
             try:
+                pay.backfill()     # stored jobs from before pay was read from descriptions (once each)
+            except Exception as e:
+                log.warning("pay backfill failed: %s", e)
+            try:
                 chosen = self.select()
                 self.enrich(chosen, b)
                 self.store(chosen)
@@ -354,13 +360,15 @@ class Scan:
         if overdue_now:
             notify.notify("followupOverdue", "⏰ <b>Now overdue</b>\n" + "\n".join(
                 f"<b>{esc(r['company'])}</b>: {esc(r['action'] or r['summary'])}" for r in overdue_now))
-        if s["watched"]:
+        floor = pay.settings()
+        watched = [j for j in s["watched"] if pay.passes(j, floor)]     # the same pay floor as the Jobs list
+        if watched:
             notify.notify("watchedCompany", "⭐ <b>New roles at watched companies</b>\n" + "\n".join(
-                f"• <a href=\"{esc(j.url)}\">{esc(j.title)}</a> – {esc(j.company)}" for j in s["watched"]))
+                f"• <a href=\"{esc(j.url)}\">{esc(j.title)}</a> – {esc(j.company)}" for j in watched))
         cfg = notify.config()
         dg = cfg.get("digest", {})
         picks = [j for j in s["new_jobs"]
-                 if (not dg.get("remoteOnly") or j.remote)
+                 if pay.passes(j, floor) and (not dg.get("remoteOnly") or j.remote)
                  and (not dg.get("minPay") or (j.max_salary or 0) >= dg["minPay"] or j.salary_period == "hourly")]
         if picks:
             shown = picks[: int(dg.get("maxListed", 15))]

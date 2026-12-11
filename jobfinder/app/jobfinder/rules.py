@@ -93,19 +93,110 @@ def html_to_text(markup: str, limit: int = 7000) -> str:
 
 
 def parse_pay(text: str | None):
-    """'$120,000 - $150,000 a year' / '$85/hr' / '$140K/yr - $160K/yr' -> (min, max, period)."""
-    if not text or "$" not in text:
-        return None, None, "annual"
-    nums = []
-    for m in re.finditer(r"\$\s*([\d,]+(?:\.\d+)?)\s*([kK])?", text):
-        n = float(m.group(1).replace(",", ""))
-        if m.group(2):
-            n *= 1000
-        nums.append(round(n))
-    if not nums:
-        return None, None, "annual"
-    hourly = bool(re.search(r"hour|/hr|hourly", text, re.I)) or max(nums) < 500
-    return min(nums), max(nums), "hourly" if hourly else "annual"
+    """A pay line from a job card or alert ('$120,000 - $150,000 a year', '$85/hr', '$140K/yr - $160K/yr')
+    -> (min, max, period). Falls back to (None, None, 'annual')."""
+    found = extract_pay(text or "", card=True)
+    return found if found else (None, None, "annual")
+
+
+_N = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+_SUF = r"[kK](?![a-zA-Z])|[mM]illion|[mM](?![a-zA-Z])"
+_RANGE = re.compile(
+    rf"(?P<d1>\$|USD\s?)?\s*(?P<a>{_N})\s*(?P<ak>{_SUF})?\s*(?:/\s*(?:yr|year|hr|hour)\s*)?"
+    rf"(?:-|–|—|\bto\b)\s*(?P<d2>\$|USD\s?)?\s*(?P<b>{_N})\s*(?P<bk>{_SUF})?")
+_SINGLE = re.compile(rf"(?P<d1>\$|USD\s?)\s*(?P<a>{_N})\s*(?P<ak>{_SUF})?")
+_PAY_WORDS = re.compile(r"salary|pay\b|pay range|compensation|base|wage|rate|ote|on-target|earning|annual|hourly|"
+                        r"per hour|/hr|/hour|per year|/yr|a year|an hour|range|\bdoe\b|w2|1099|c2c", re.I)
+_NOT_PAY = re.compile(r"bonus|allowance|stipend|reimburs|sign[- ]?on|401|match|per month|/mo\b|monthly|month\b|"
+                      r"funding|raised|revenue|valuation|billion|million|budget|\bmrr\b|\barr\b|per week|weekly|"
+                      r"tuition|relocation|referral|gift|per day|daily", re.I)
+_HOURLY = re.compile(r"/\s*h(ou)?r|per\s+hour|an\s+hour|hourly|/hour|\bhr\b|p/h|ph\b", re.I)
+_ANNUAL = re.compile(r"/\s*y(ea)?r|per\s+(year|annum)|a\s+year|annual|annually|yearly|\bp\.?a\.?\b|salary", re.I)
+
+
+def _amount(num: str, suffix: str | None) -> float | None:
+    try:
+        v = float(num.replace(",", ""))
+    except ValueError:
+        return None
+    suf = (suffix or "").lower()
+    if suf.startswith("m"):
+        return None            # millions are funding or revenue, not pay
+    if suf == "k" and v < 2000:
+        v *= 1000
+    return v
+
+
+def extract_pay(text: str, card: bool = False):
+    """Finds the pay in free text (a posting's description, a card, an email) -> (min, max, period) or None.
+
+    Looks for dollar amounts and ranges, scores each by nearby words ('salary', 'pay range', 'per hour'...)
+    and skips bonuses, allowances, funding and similar. Several location-based ranges (pay tables) are
+    combined into one span. card=True is for short pay lines, where any dollar figure counts."""
+    if not text:
+        return None
+    text = text.replace("\u00a0", " ").replace("\u2009", " ")
+    cands = []
+    taken: list[tuple[int, int]] = []
+    for kind, rx in (("range", _RANGE), ("single", _SINGLE)):
+        for m in rx.finditer(text):
+            if any(s <= m.start() < e for s, e in taken):
+                continue
+            g = m.groupdict()
+            a = _amount(g["a"], g.get("ak"))
+            b = _amount(g["b"], g.get("bk")) if kind == "range" else a
+            if a is None or b is None:
+                continue
+            has_dollar = bool(g.get("d1") or g.get("d2"))
+            before = text[max(0, m.start() - 90): m.start()]
+            after = text[m.end(): m.end() + 40]
+            near = before[-60:] + " " + after
+            if not has_dollar:
+                # bare numbers count only next to a pay word, with a unit or in thousands ('175,000-195,000 Salary')
+                worded = _PAY_WORDS.search(before[-40:]) or _PAY_WORDS.search(after[:20])
+                sized = (_HOURLY.search(after[:25]) or _ANNUAL.search(after[:25])
+                         or "k" in ((g.get("ak") or "") + (g.get("bk") or "")).lower() or "," in g["a"])
+                if not (worded and sized):
+                    continue
+            lead = re.split(r"[.;!?\n]\s", before[-30:])[-1]     # same sentence only
+            tail = re.split(r"[.;!?\n]\s", after[:25])[0]
+            if re.match(r"\s*(?:/\s*\w+\s*)?(?:USD\s*)?(?:plus|\+|and|with|,|\(|DOE)", tail, re.I):
+                tail = ""            # '$150k-$165k plus bonus' is still the salary
+            if _NOT_PAY.search(lead + " " + tail):
+                continue
+            lo, hi = min(a, b), max(a, b)
+            if kind == "range" and "k" in ((g.get("ak") or "") + (g.get("bk") or "")).lower() and lo < 2000 <= hi:
+                lo *= 1000         # '$140-180k'
+            hourly = bool(_HOURLY.search(after[:25])) or (not _ANNUAL.search(after[:25]) and hi < 300)
+            if not hourly and hi < 1000:
+                if _ANNUAL.search(after[:25]) and lo >= 20:
+                    lo, hi = lo * 1000, hi * 1000     # '$140-$180/yr' means thousands
+                else:
+                    continue
+            if hourly and not (7 <= lo <= hi <= 500):
+                continue
+            if not hourly and not (15000 <= lo <= hi <= 1500000):
+                continue
+            if hi > lo * 4:
+                continue           # two unrelated numbers
+            score = (3 if kind == "range" else 1) + (2 if _PAY_WORDS.search(near) else 0) + (1 if has_dollar else 0)
+            if card:
+                score += 2
+            cands.append((score, m.start(), lo, hi, "hourly" if hourly else "annual"))
+            taken.append((m.start(), m.end()))
+    if not cands:
+        return None
+    best = max(c[0] for c in cands)
+    if best < 3 and not card:
+        return None                # a stray single dollar figure without any pay words
+    top = [c for c in cands if c[0] == best]
+    period = top[0][4]
+    same = [c for c in top if c[4] == period]
+    if len(same) >= 3:             # a table of ranges by location or level: keep the whole span
+        return round(min(c[2] for c in same)), round(max(c[3] for c in same)), period
+    first = min(same, key=lambda c: c[1])
+    return round(first[2]), round(first[3]), period
+
 
 
 def age_to_datetime(age: str | None, ref: dt.datetime) -> dt.datetime:

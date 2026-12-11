@@ -140,8 +140,11 @@ def _status_text() -> str:
 
 
 def _jobs_text(n: int) -> str:
+    from . import pay
+
+    clause, params = pay.sql_filter()
     rows = db.query("SELECT title, company, url, max_salary, salary_period FROM jobs WHERE status='new' AND NOT paused "
-                    "ORDER BY found_at DESC LIMIT %s", (n,))
+                    f"AND {clause} ORDER BY found_at DESC LIMIT %s", (*params, n))
     return "\n".join(f"• <a href=\"{esc(r['url'])}\">{esc(r['title'])}</a> – {esc(r['company'])}" for r in rows) or "No new roles."
 
 
