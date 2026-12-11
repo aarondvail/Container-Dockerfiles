@@ -129,6 +129,7 @@ class Browsers:
         self._browser = None
         self._anon = None
         self._contexts: dict[str, object] = {}
+        self._locks: dict[str, object] = {}
         self._stack = contextlib.ExitStack()
 
     def __enter__(self):
@@ -138,10 +139,8 @@ class Browsers:
         return self
 
     def __exit__(self, *exc):
-        for ctx in list(self._contexts.values()):
-            keep_session_cookies(ctx)      # or the sign-in is gone next time
-            with contextlib.suppress(Exception):
-                ctx.close()
+        for site in list(self._contexts):
+            self.release(site)
         if self._browser:
             with contextlib.suppress(Exception):
                 self._browser.close()
@@ -156,29 +155,98 @@ class Browsers:
     def signed_in(self, site: str, wait_for_lock: bool = False):
         """Persistent context with the saved sign-in for `site`."""
         if site not in self._contexts:
-            self._stack.enter_context(profile_lock(site, wait=wait_for_lock))
-            self._contexts[site] = self._pw.chromium.launch_persistent_context(
-                str(profiles() / site), headless=self.headless, user_agent=UA, locale="en-US",
-                viewport={"width": 1366, "height": 900},
-            )
+            lock = profile_lock(site, wait=wait_for_lock)
+            lock.__enter__()
+            try:
+                self._contexts[site] = self._pw.chromium.launch_persistent_context(
+                    str(profiles() / site), headless=self.headless, user_agent=UA, locale="en-US",
+                    viewport={"width": 1366, "height": 900},
+                )
+            except Exception:
+                lock.__exit__(None, None, None)
+                raise
+            self._locks[site] = lock
         return self._contexts[site]
+
+    def release(self, site: str) -> None:
+        """Done with a site's saved sign-in: keep its cookies, close it, and let the sign-in page use it again."""
+        ctx = self._contexts.pop(site, None)
+        if ctx is not None:
+            keep_session_cookies(ctx)      # or the sign-in is gone next time
+            with contextlib.suppress(Exception):
+                ctx.close()
+        lock = self._locks.pop(site, None)
+        if lock is not None:
+            with contextlib.suppress(Exception):
+                lock.__exit__(None, None, None)
 
     def page(self, site: str | None, use_login: bool):
         ctx = self.signed_in(site) if (use_login and site) else self.anonymous()
         return ctx.new_page()
 
 
+LAST_SEEN: dict[tuple[str, str], dict] = {}     # (account folder, site) -> what the last check saw
+
+
+def _site_domain(site: str) -> str:
+    import urllib.parse
+
+    return (urllib.parse.urlsplit(SITES[site]["home"]).hostname or "").removeprefix("www.")
+
+
+def snapshot(context, site: str, page=None) -> dict:
+    """What a sign-in rests on, without any secret: cookie names with their expiry, and the names of the site's
+    local and session storage entries. Used to see what changes between a sign-in and the next check."""
+    import datetime as dt
+
+    dom = _site_domain(site)
+    cookies = []
+    try:
+        for c in context.cookies():
+            if c.get("domain", "").lstrip(".").endswith(dom):
+                exp = c.get("expires", -1)
+                cookies.append({"name": c["name"], "domain": c.get("domain", ""),
+                                "expires": "session" if exp in (-1, None) or exp < 0
+                                else dt.datetime.fromtimestamp(exp, dt.timezone.utc).strftime("%Y-%m-%d")})
+    except Exception:
+        pass
+    storage = {}
+    if page is not None:
+        try:
+            storage = page.evaluate("() => ({local: Object.keys(localStorage), session: Object.keys(sessionStorage)})")
+        except Exception:
+            storage = {}
+    return {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "url": page.url if page else "",
+            "cookies": sorted(cookies, key=lambda c: c["name"]), "local": sorted(storage.get("local", []))[:60],
+            "session": sorted(storage.get("session", []))[:60]}
+
+
 def is_signed_in(context, site: str) -> tuple[bool, str]:
     """Opens the site's account page in the given context and reports whether it stayed signed in."""
+    ok, why, page = False, "", None
+    try:
+        ok, why = _is_signed_in(context, site)
+    finally:
+        LAST_SEEN[(str(profiles()), site)] = {**LAST_SEEN.pop(("_pending", site), {}), "ok": ok, "why": why}
+    return ok, why
+
+
+def last_seen(site: str) -> dict:
+    return LAST_SEEN.get((str(profiles()), site), {})
+
+
+def _is_signed_in(context, site: str) -> tuple[bool, str]:
     info = SITES[site]
     if info["cookie"]:
         names = {c["name"] for c in context.cookies()}
         if info["cookie"] not in names:
+            LAST_SEEN[("_pending", site)] = snapshot(context, site)
             return False, "no session cookie"
     page = context.new_page()
     try:
         page.goto(info["check"], wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(2500)
+        LAST_SEEN[("_pending", site)] = snapshot(context, site, page)
         problem = challenge_on(page)
         if problem:
             return False, f"the site showed {problem}"

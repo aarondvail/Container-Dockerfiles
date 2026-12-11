@@ -85,6 +85,10 @@ class Scan:
                               f"<b>{site.title()} needs you to sign in again</b>\n{esc(why)}\n"
                               f"Reply <code>/signin {site}</code> here (then <code>/code {site} 123456</code> if it asks), "
                               f"or open /logins/{site} in Job Finder.")
+            # A bot check on the account page doesn't mean the sign-in is gone: search with it anyway
+            # (signed-out searches only get blocked harder). The alert above still goes out.
+            if not ok and "human check" in why:
+                self.signed_in[site] = True
         return self.signed_in[site]
 
     # ---- sources -----------------------------------------------------------------------------------
@@ -136,6 +140,12 @@ class Scan:
         if self.crit["sources"].get(site):
             urls += [(mod.phrase_url(p, self.crit), "phrase", None, use_site_login, 2) for p in self.crit["queries"]]
         urls += [(indeed.with_sort_date(s["url"]) if site == "indeed" else s["url"], "saved", s, s["use_login"], s["max_pages"]) for s in saved]
+        try:
+            self._browser_site_urls(b, site, mod, urls)
+        finally:
+            b.release(site)            # free the saved sign-in for the sign-in page as soon as this site is done
+
+    def _browser_site_urls(self, b: Browsers, site: str, mod, urls: list):
         anon_page = None
         blocked = {"anon": False, "login": False}
         for url, origin, s, use_login, pages in urls:
@@ -294,6 +304,7 @@ class Scan:
         finally:
             with contextlib.suppress(Exception):
                 page.close()
+            b.release("himalayas")
         log.info("Himalayas: employer links for %d of %d jobs", found, len(rows))
 
     # ---- stored postings ------------------------------------------------------------------------

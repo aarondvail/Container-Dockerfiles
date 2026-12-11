@@ -1022,8 +1022,12 @@ def _site(site: str) -> str:
 def login_page(request: Request, site: str, msg: str = ""):
     st = manager.status(_site(site))
     email, password = credentials(site)
+    row = db.query_one("SELECT diag FROM site_logins WHERE site=%s", (site,)) or {}
+    diag = row.get("diag") or {}
+    order = [k for k in ("after sign-in", "manual check", "scan check") if k in diag]
+    names = sorted({c["name"] for k in order for c in diag[k].get("cookies", [])})
     return render(request, "login.html", site=site, st=st, msg=msg, env_email=email or "", has_saved_pw=bool(password),
-                  vault_ok=vault.available(), ts=int(time.time()))
+                  vault_ok=vault.available(), ts=int(time.time()), diag=diag, diag_order=order, diag_names=names)
 
 
 @app.post("/logins/{site}/{step}")

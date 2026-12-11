@@ -50,6 +50,19 @@ def set_status(site: str, status: str, detail: str = "") -> None:
     )
 
 
+def save_diag(site: str, label: str) -> None:
+    """Keeps what the last check saw under a label ('after sign-in', 'scan check', 'manual check')."""
+    from .browser import last_seen
+
+    seen = last_seen(site)
+    if not seen:
+        return
+    db.execute("UPDATE site_logins SET diag = diag || jsonb_build_object(%s::text, %s::jsonb) WHERE site=%s",
+               (label, json.dumps(seen), site))
+    log.info("%s sign-in %s: %s at %s; cookies %s", site, label, "ok" if seen.get("ok") else f"not ok ({seen.get('why')})",
+             seen.get("url"), ", ".join(f"{c['name']}({c['expires']})" for c in seen.get("cookies", [])) or "none")
+
+
 def login_rows() -> dict[str, dict]:
     return {r["site"]: r for r in db.query("SELECT * FROM site_logins ORDER BY site")}
 
@@ -334,6 +347,7 @@ class LoginManager:
             except Exception:
                 s["shot"] = b""
         if state == "signed_in":
+            save_diag(site, "after sign-in")
             db.execute("UPDATE site_logins SET enabled = TRUE WHERE site=%s", (site,))
             set_status(site, "signed in", f"signed in through the API at {clock.fmt(now(), '%Y-%m-%d %H:%M')}")
             self._close(site)
@@ -383,6 +397,7 @@ class LoginManager:
             return {"site": site, "state": "busy", "message": "A scan is using this site right now."}
         try:
             ok, why = is_signed_in(s["ctx"], site)
+            save_diag(site, "manual check")
         finally:
             self._close(site)
         set_status(site, "signed in" if ok else "needs sign-in", why)
@@ -459,6 +474,7 @@ def ensure_session(browsers: Browsers, site: str) -> tuple[bool, str]:
         return False, "sign-in is turned off"
     ctx = browsers.signed_in(site)
     ok, why = is_signed_in(ctx, site)
+    save_diag(site, "scan check")
     if ok:
         set_status(site, "signed in")
         return True, ""

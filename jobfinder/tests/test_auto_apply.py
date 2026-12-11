@@ -263,6 +263,9 @@ def test_scan_swaps_himalayas_links(fresh_db, monkeypatch):
         def signed_in(self, site):
             return FakeCtx()
 
+        def release(self, site):
+            pass
+
     scanner.Scan("test").himalayas_links(FakeBrowsers())
     r1 = db.query_one("SELECT url, board_url FROM jobs WHERE id='h1'")
     assert r1["url"] == "https://boards.greenhouse.io/co/jobs/1" and r1["board_url"].startswith("https://himalayas.app/")

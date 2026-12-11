@@ -38,6 +38,29 @@
   <img src="/logins/{{ site }}/screenshot?ts={{ ts }}" alt="(no screenshot yet)" style="max-width:100%;border:1px solid var(--line);border-radius:8px">
 </div>
 
+{% if diag_order %}
+<div class="card" id="diag">
+  <h2>What Job Finder saw</h2>
+  <p class="small">The sign-in right after it worked, and the checks since. A cookie or entry that's there after the sign-in but
+    missing at a later check is what the site needs and isn't getting back. Only names and expiry dates are kept, never values.
+    To test without waiting for a scan: sign in above, then press <b>Check the saved session</b> (it opens the profile fresh,
+    like a scan does).</p>
+  <table>
+    <tr><th></th>{% for k in diag_order %}<th>{{ k|capitalize }}<br><span class="small">{{ diag[k].at|when('%b %d %H:%M') }}</span></th>{% endfor %}</tr>
+    <tr><td class="small">Result</td>{% for k in diag_order %}<td class="small">{{ 'signed in' if diag[k].ok else ('not signed in: ' ~ diag[k].why) }}</td>{% endfor %}</tr>
+    <tr><td class="small">Ended on</td>{% for k in diag_order %}<td class="small" style="word-break:break-all">{{ diag[k].url }}</td>{% endfor %}</tr>
+    {% for n in diag_names %}
+    <tr><td class="small"><code>{{ n }}</code></td>
+      {% for k in diag_order %}{% set c = (diag[k].cookies or [])|selectattr('name', 'equalto', n)|first %}
+      <td class="small">{% if c %}{{ 'session' if c.expires == 'session' else 'until ' ~ c.expires }}{% else %}<span class="pill warn">missing</span>{% endif %}</td>{% endfor %}
+    </tr>
+    {% endfor %}
+    <tr><td class="small">Local storage</td>{% for k in diag_order %}<td class="small">{{ (diag[k].local or [])|join(', ') or '—' }}</td>{% endfor %}</tr>
+    <tr><td class="small">Session storage</td>{% for k in diag_order %}<td class="small">{{ (diag[k].session or [])|join(', ') or '—' }}</td>{% endfor %}</tr>
+  </table>
+</div>
+{% endif %}
+
 <div class="card">
   <h2>Or import cookies from your own browser</h2>
   <p class="small">Use this when the site shows a CAPTCHA or a check here. Sign in to {{ site|capitalize }} in your normal browser,

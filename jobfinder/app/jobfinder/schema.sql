@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS site_logins (
 INSERT INTO site_logins (site) VALUES ('linkedin'), ('indeed'), ('dice'), ('himalayas') ON CONFLICT DO NOTHING;
 
 -- Email and password a user saved for a job site. The password is encrypted with JOBFINDER_SECRET_KEY.
+-- added later: what the last sign-in and the last checks saw (cookie names and expiry, storage key names; no values)
+ALTER TABLE site_logins ADD COLUMN IF NOT EXISTS diag JSONB NOT NULL DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS site_credentials (
     site         TEXT PRIMARY KEY,              -- linkedin | indeed | dice | himalayas
     email        TEXT NOT NULL,
