@@ -107,22 +107,27 @@ DATABASE_URL=postgresql://…/scratch_db pytest jobfinder/tests       # the test
 
 ### Login page spacing
 
-Everything is in `app/jobfinder/web/templates/signin.html`, in the `<style>` block near the top:
+Everything is in the `<style>` block near the top of `app/jobfinder/web/templates/signin.html` (the login page).
+`signup.html` (Create an account) has the same two lines; change both so the pages match.
 
 ```css
-.logo { width:min(320px, 75vw); ... margin:0 auto -36px; ... }
-.card { ... padding:52px 26px 26px; ... }
+.logo { width:min(320px, 75vw); ... margin:0 auto -39px; ... }
+.card { ... padding:17px 26px 26px; ... }
 ```
+
+As shipped, the bottom of the logo's swoosh just touches "Welcome back". The box's top edge sits the same distance
+above "Welcome back" (about 27px) as the Log in button sits above the box's bottom edge.
 
 | To change | Edit | Effect |
 |---|---|---|
-| How far the logo overlaps the box | `-36px` in `.logo { margin:... }` | More negative pulls the logo further down into the box. `0px` means no overlap. |
-| Gap between the logo and "Welcome back" | `52px`, the first number in `.card { padding:... }` | Smaller moves the text up toward the logo. |
+| Where the box's top edge sits | `17px`, the first number in `.card { padding:... }` | Bigger raises the box's top edge (the logo sits deeper in the box). |
+| Gap between the logo and "Welcome back" | `-39px` in `.logo { margin:... }` | Less negative (e.g. `-30px`) opens a gap; more negative makes the logo overlap the text. |
+| Space under the Log in button | `26px`, the last number in `.card { padding:... }` | Bottom gap of the box. |
 | Logo size | `320px` in `.logo { width:... }` | Bigger or smaller logo. The `75vw` caps it on phones. |
 
-The gap under the logo works out to the box's top padding minus the overlap: 52 − 36 = 16 pixels, plus a few
-pixels of line spacing above "Welcome back" (about 20 in all). If you change the overlap and want the gap to stay
-the same, change the padding by the same amount. For example, `-50px` with `66px` keeps it.
+The two numbers work together: the logo-to-text gap depends on both. To move only the box's top edge and keep the
+logo touching the text, change both by the same amount in opposite directions. For example, `padding:30px ...` with
+`margin:0 auto -52px` makes the box start 13px higher, with the logo still touching.
 
 ### Menu bar logo
 

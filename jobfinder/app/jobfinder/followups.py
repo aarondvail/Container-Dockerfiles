@@ -109,6 +109,9 @@ def _match_job(company: str, title: str, sender_domain: str) -> tuple[str, str, 
     return (best["id"], best["company"], best["title"]) if best else ("", company, title)
 
 
+_sent_cache: dict[str, list[str]] = {}
+
+
 def _replied_after(svc, msg: dict) -> bool:
     addr = msg["from_addr"]
     if not addr or addr.endswith("linkedin.com") or "noreply" in addr or "no-reply" in addr:
@@ -116,7 +119,9 @@ def _replied_after(svc, msg: dict) -> bool:
     domain = addr.split("@")[-1]
     target = addr if domain in ("gmail.com", "outlook.com", "yahoo.com", "hotmail.com") else domain
     q = f"in:sent to:{target} after:{gmail.gmail_date(msg['date'] - dt.timedelta(days=1))}"
-    for tid in gmail.search_ids(svc, q, 10):
+    if q not in _sent_cache:                     # one Sent search per sender and day in a scan (Gmail quota)
+        _sent_cache[q] = gmail.search_ids(svc, q, 10)
+    for tid in _sent_cache[q]:
         t = gmail.get_thread(svc, tid)
         if any("SENT" in m["labels"] and m["date"] > msg["date"] for m in t["messages"]):
             return True
@@ -140,6 +145,7 @@ def _relevant(msg: dict, cfg: dict, companies: list[str]) -> bool:
 
 
 def scan(stats: dict, problems: list[str]) -> None:
+    _sent_cache.clear()
     cfg = db.get_setting("gmail")
     if not cfg.get("enabled") or not gmail.available():
         problems.append("Gmail isn't connected, so job alerts and replies weren't checked.")

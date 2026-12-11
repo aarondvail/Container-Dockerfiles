@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import base64
+import collections
 import datetime as dt
 import email.utils
 import os
 import pathlib
+import threading
+import time
 
 from .rules import html_to_text
 
@@ -89,10 +92,33 @@ def service():
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
 
 
-def _run(request):
-    """Executes an API request with retries for rate limits and Google-side errors; errors come out readable."""
+# Google allows 15,000 quota units per user per minute; threads.list and threads.get cost 10 each.
+# A first scan reads a week of mail and searches Sent for replies, which can pass that in seconds, so calls are
+# paced to stay under GMAIL_UNITS_PER_MINUTE (default 6000, well under Google's limit).
+UNITS_PER_MINUTE = max(500, int(os.environ.get("GMAIL_UNITS_PER_MINUTE", "6000") or 6000))
+_spent: collections.deque = collections.deque()       # (monotonic time, units)
+_spent_lock = threading.Lock()
+
+
+def _pace(units: int = 10) -> None:
+    while True:
+        with _spent_lock:
+            t = time.monotonic()
+            while _spent and t - _spent[0][0] > 60:
+                _spent.popleft()
+            used = sum(u for _, u in _spent)
+            if used + units <= UNITS_PER_MINUTE:
+                _spent.append((t, units))
+                return
+            wait = 60 - (t - _spent[0][0]) + 0.05
+        time.sleep(min(max(wait, 0.05), 5))
+
+
+def _run(request, units: int = 10):
+    """Executes an API request with pacing, retries for rate limits and Google-side errors; errors come out readable."""
+    _pace(units)
     try:
-        return request.execute(num_retries=3)
+        return request.execute(num_retries=4)
     except GmailError:
         raise
     except Exception as e:
@@ -217,8 +243,9 @@ def _msg(m: dict) -> dict:
 
 
 def get_thread(svc, thread_id: str) -> dict:
+    _pace(10)
     try:
-        t = svc.users().threads().get(userId="me", id=thread_id, format="full").execute(num_retries=3)
+        t = svc.users().threads().get(userId="me", id=thread_id, format="full").execute(num_retries=4)
     except Exception as e:
         if getattr(getattr(e, "resp", None), "status", None) in (404, "404"):
             t = {}                      # deleted or moved since the search: skip it

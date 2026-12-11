@@ -210,3 +210,31 @@ def test_problem_text_drops_google_api_links():
     s = Scan.__new__(Scan); s.problems = []
     s.problem("Checking replies failed: <HttpError 500 when requesting https://gmail.googleapis.com/gmail/v1/x?alt=json>")
     assert "googleapis" not in s.problems[0] and "(Google API)" in s.problems[0]
+
+
+def test_gmail_calls_are_paced(monkeypatch):
+    from jobfinder import gmail
+
+    slept = []
+    clock = [1000.0]
+    monkeypatch.setattr(gmail, "UNITS_PER_MINUTE", 50)
+    monkeypatch.setattr(gmail.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(gmail.time, "sleep", lambda s: (slept.append(s), clock.__setitem__(0, clock[0] + s)))
+    gmail._spent.clear()
+    for _ in range(5):
+        gmail._pace(10)                 # 50 units: fits in the minute
+    assert not slept
+    gmail._pace(10)                     # the 6th waits until the first falls out of the window
+    assert sum(slept) >= 60
+    gmail._spent.clear()
+
+
+def test_log_hides_telegram_token():
+    import logging
+
+    from jobfinder.cli import _HideSecrets
+
+    rec = logging.LogRecord("httpx", logging.INFO, "", 0, 'HTTP Request: POST %s "200"',
+                            ("https://api.telegram.org/bot9086786869:AAEY1_abc-DEF/sendMessage",), None)
+    _HideSecrets().filter(rec)
+    assert "AAEY1" not in rec.getMessage() and "bot<token>/sendMessage" in rec.getMessage()

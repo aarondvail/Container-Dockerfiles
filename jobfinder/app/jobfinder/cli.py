@@ -24,6 +24,7 @@ from __future__ import annotations
 import getpass
 import json
 import logging
+import re
 import os
 import sys
 import threading
@@ -133,8 +134,24 @@ def signin(site: str) -> int:
     return 0 if result["state"] == "signed_in" else 1
 
 
+class _HideSecrets(logging.Filter):
+    """Telegram puts the bot token in every request address; never let it reach the log."""
+    BOT = re.compile(r"(api\.telegram\.org/bot)[0-9]+:[A-Za-z0-9_-]+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        if "telegram.org/bot" in msg:
+            record.msg, record.args = self.BOT.sub(r"\1<token>", msg), ()
+        return True
+
+
 def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    for h in logging.getLogger().handlers:
+        h.addFilter(_HideSecrets())
+    # httpx logs every request at INFO, Telegram polling included (every 20 seconds, token in the address).
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
         return 0
