@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import db
+from . import db, users
 from .rules import now
 from .sources.base import log
 
@@ -19,7 +19,8 @@ MAX = 4000
 
 def config() -> dict:
     cfg = db.get_setting("telegram")
-    cfg["botToken"] = os.environ.get("TELEGRAM_BOT_TOKEN") or cfg.get("botToken") or ""
+    env_token = os.environ.get("TELEGRAM_BOT_TOKEN") if users.is_env_owner() else None
+    cfg["botToken"] = env_token or cfg.get("botToken") or ""
     return cfg
 
 

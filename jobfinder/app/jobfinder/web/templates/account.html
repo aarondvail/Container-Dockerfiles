@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block body %}
+{% if msg %}<div class="notice {{ '' if 'created' in msg or 'revoked' in msg else 'bad' }}">{{ msg }}</div>{% endif %}
+{% if new_key %}
+<div class="card">
+  <h2>Your new API key</h2>
+  <p><code style="font-size:14px; user-select:all">{{ new_key }}</code></p>
+  <p class="small">Send it as <code>X-Api-Key: {{ new_key[:10] }}…</code> (or <code>Authorization: Bearer …</code>).
+    It works for your account only. Store it now; only a hash is kept.</p>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Account</h2>
+  <p>Signed in as <b>{{ user.username }}</b>{% if user.is_admin %} <span class="pill">admin</span>{% endif %}.
+    Your jobs, applications, follow-ups, saved searches, job board sign-ins, Gmail and Telegram settings belong to this account only.</p>
+  {% if env_owner %}<p class="small">This is the <code>ADMIN_USER</code> account, so it also uses the job board passwords,
+    <code>TELEGRAM_BOT_TOKEN</code>{% if env_key %}, and <code>JOBFINDER_API_KEY</code>{% endif %} from JobFinder.env when they're set.</p>{% endif %}
+</div>
+
+<div class="card" id="keys">
+  <h2>API keys</h2>
+  <p class="small">For scripts and tools that call <code>/api/*</code>. Each key acts as this account.</p>
+  <form method="post" action="/account/keys" class="row">
+    <input name="name" placeholder="What it's for, e.g. Home Assistant" maxlength="80" style="flex:1" required>
+    <button class="primary">Create key</button>
+  </form>
+  {% if keys %}
+  <table style="margin-top:12px">
+    <tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th></th></tr>
+    {% for k in keys %}
+    <tr>
+      <td>{{ k.name }}</td><td><code>{{ k.prefix }}…</code></td>
+      <td class="small">{{ k.created_at.strftime('%Y-%m-%d') }}</td>
+      <td class="small">{{ k.last_used_at.strftime('%Y-%m-%d %H:%M') if k.last_used_at else 'never' }}</td>
+      <td>{% if k.revoked_at %}<span class="pill bad">revoked</span>{% else %}
+        <form method="post" action="/account/keys/{{ k.id }}/revoke"><button class="link">Revoke</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Change password</h2>
+  <form method="post" action="/account/password" class="grid">
+    <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
+    <label>New password (10+ characters) <input type="password" name="new" autocomplete="new-password" minlength="10" required></label>
+    <label>New password again <input type="password" name="confirm" autocomplete="new-password" minlength="10" required></label>
+    <div><button class="primary">Change password</button>
+      <p class="small">This signs out every session, including this one.</p></div>
+  </form>
+</div>
+{% endblock %}

@@ -7,13 +7,36 @@ Job search across Himalayas, LinkedIn, Indeed and Dice, plus your job-alert emai
 ```
 cp jobfinder/JobFinder.sh /path/to/your/scripts/        # next to ShareBox.sh (it uses lib/telegram.sh too)
 cp jobfinder/JobFinder.env.example /root/.secrets/JobFinder.env && chmod 600 /root/.secrets/JobFinder.env
-nano /root/.secrets/JobFinder.env                       # JOBFINDER_DB_PASSWORD, JOBFINDER_API_KEY, ...
+nano /root/.secrets/JobFinder.env                       # JOBFINDER_DB_PASSWORD, ADMIN_USER, ADMIN_PASSWORD, ...
 nano JobFinder.sh                                       # PgContainer / PgNetwork = your Postgres container and its network
 ./JobFinder.sh createdb                                 # one time
+./JobFinder.sh dbcheck                                  # optional: tests DNS, TCP, login and tables step by step
 ./JobFinder.sh
 ```
 
-Then open http://127.0.0.1:8088 (change it with `HOST_PORT` / `HOST_IP`; the app's own listen port is `PORT`, default 8080, e.g. `PORT=9090 HOST_PORT=9090 ./JobFinder.sh`). In Settings:
+If the container can't reach Postgres, `./JobFinder.sh dbcheck` says which step fails and why (wrong network or
+container name, port, pg_hba.conf, password, or a missing database), and `./JobFinder.sh logs` shows the full error.
+
+Then open http://127.0.0.1:8088 (change it with `HOST_PORT` / `HOST_IP`; the app's own listen port is `PORT`, default 8080, e.g. `PORT=9090 HOST_PORT=9090 ./JobFinder.sh`) and log in as `ADMIN_USER`.
+
+## Accounts
+
+Every page needs a login. Each account has its own jobs, applications, follow-ups, saved searches, watched companies,
+job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own PostgreSQL schema, plus its own folder under
+`/data/users/` for browser profiles and the Gmail token). Scans run for every enabled account, one after another.
+
+- **ADMIN_USER / ADMIN_PASSWORD** in JobFinder.env create the admin account on start. It keeps the data from before
+  accounts existed, and it's the only account that uses `<SITE>_EMAIL/_PASSWORD`, `TELEGRAM_BOT_TOKEN` and
+  `JOBFINDER_API_KEY` from the env file. The env password always wins, so changing it and redeploying resets it.
+- **Users** (admins only): add accounts, set passwords, make admin, disable, or delete an account with all its data.
+  Or from the host: `./JobFinder.sh adduser <name> [--admin]`, `./JobFinder.sh passwd <name>`, `./JobFinder.sh users`.
+- **Account**: change your password and create or revoke API keys. A key is shown once and acts as your account.
+- Other users sign in to LinkedIn, Indeed and Dice by typing their email and password on the sign-in page; passwords
+  are never stored. Telegram: each account needs its own bot token (two accounts polling one bot would steal each
+  other's commands).
+- Behind https (e.g. SWAG), set `COOKIE_SECURE=1` so the login cookie is https-only.
+
+In Settings:
 
 1. **What to search for:** phrases, sources (Dice included), exclusions.
 2. **Saved searches:** paste search addresses from LinkedIn, Indeed or Dice.
@@ -24,7 +47,7 @@ Then open http://127.0.0.1:8088 (change it with `HOST_PORT` / `HOST_IP`; the app
 ## Signing in over the API
 
 ```bash
-H="X-Api-Key: $JOBFINDER_API_KEY"; U=http://127.0.0.1:8088
+H="X-Api-Key: jf_…"; U=http://127.0.0.1:8088      # a key from Account -> API keys (or JOBFINDER_API_KEY for ADMIN_USER)
 curl -s -H "$H" -H 'Content-Type: application/json' -d '{"email":"me@example.com","password":"…"}' $U/api/logins/linkedin/start
 # {"site":"linkedin","state":"code_required","message":"The site sent you a code. Send it with /code."}
 curl -s -H "$H" -H 'Content-Type: application/json' -d '{"code":"123456"}' $U/api/logins/linkedin/code

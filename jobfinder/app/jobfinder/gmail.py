@@ -10,13 +10,27 @@ import pathlib
 from .rules import html_to_text
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
-DATA = pathlib.Path(os.environ.get("DATA_DIR", "/data"))
-CLIENT_FILE = DATA / "gmail_credentials.json"
-TOKEN_FILE = DATA / "gmail_token.json"
+
+
+def client_file() -> pathlib.Path:
+    """The current account's OAuth client JSON."""
+    from .users import data_dir
+
+    return data_dir() / "gmail_credentials.json"
+
+
+def token_file() -> pathlib.Path:
+    from .users import data_dir
+
+    return data_dir() / "gmail_token.json"
+
+
+def has_client() -> bool:
+    return client_file().exists()
 
 
 def available() -> bool:
-    return TOKEN_FILE.exists()
+    return token_file().exists()
 
 
 def service():
@@ -24,15 +38,15 @@ def service():
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
 
-    creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
+    creds = Credentials.from_authorized_user_file(str(token_file()), SCOPES)
     if not creds.valid and creds.expired and creds.refresh_token:
         creds.refresh(Request())
-        TOKEN_FILE.write_text(creds.to_json())
+        token_file().write_text(creds.to_json())
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
 
 
 REDIRECT = "http://localhost:8765/"   # nothing needs to listen here: you copy the address the browser ends on
-_pending: dict[str, object] = {}
+_pending: dict[str, dict[str, object]] = {}   # account schema -> {state: flow}
 
 
 def save_client(text: str) -> None:
@@ -42,22 +56,25 @@ def save_client(text: str) -> None:
     data = json.loads(text)
     if "installed" not in data and "web" not in data:
         raise ValueError("That isn't an OAuth client file (it should have an 'installed' section).")
-    DATA.mkdir(parents=True, exist_ok=True)
-    CLIENT_FILE.write_text(json.dumps(data))
-    CLIENT_FILE.chmod(0o600)
+    client_file().parent.mkdir(parents=True, exist_ok=True)
+    client_file().write_text(json.dumps(data))
+    client_file().chmod(0o600)
 
 
 def start_auth() -> tuple[str, str]:
     """Returns (Google link, state). Open the link, allow access, then send back the address you end up on."""
     from google_auth_oauthlib.flow import Flow
 
-    if not CLIENT_FILE.exists():
+    if not client_file().exists():
         raise FileNotFoundError("Add the OAuth client JSON first (Settings -> Gmail, or /data/gmail_credentials.json).")
-    flow = Flow.from_client_secrets_file(str(CLIENT_FILE), SCOPES, redirect_uri=REDIRECT)
+    flow = Flow.from_client_secrets_file(str(client_file()), SCOPES, redirect_uri=REDIRECT)
     url, state = flow.authorization_url(access_type="offline", prompt="consent")
-    _pending[state] = flow
-    while len(_pending) > 5:
-        _pending.pop(next(iter(_pending)))
+    from .users import schema
+
+    mine = _pending.setdefault(schema(), {})
+    mine[state] = flow
+    while len(mine) > 5:
+        mine.pop(next(iter(mine)))
     return url, state
 
 
@@ -67,13 +84,17 @@ def finish_auth(pasted: str) -> None:
 
     pasted = pasted.strip()
     q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(pasted).query)) if "code=" in pasted else {"code": pasted}
-    flow = _pending.get(q.get("state", "")) or (next(iter(_pending.values())) if _pending else None)
+    from .users import schema
+
+    mine = _pending.get(schema(), {})
+    flow = mine.get(q.get("state", "")) or (next(iter(mine.values())) if mine else None)
     if flow is None:
         raise RuntimeError("Start again: the Google link is no longer pending (the service restarted).")
     flow.fetch_token(code=q["code"])
-    TOKEN_FILE.write_text(flow.credentials.to_json())
-    TOKEN_FILE.chmod(0o600)
-    _pending.clear()
+    token_file().parent.mkdir(parents=True, exist_ok=True)
+    token_file().write_text(flow.credentials.to_json())
+    token_file().chmod(0o600)
+    mine.clear()
 
 
 def authorize() -> int:
@@ -87,7 +108,7 @@ def authorize() -> int:
     print("2. Your browser then opens http://localhost:8765/... and shows an error page. That's expected.")
     pasted = input("3. Paste that whole address here: ")
     finish_auth(pasted)
-    print(f"Saved {TOKEN_FILE}.")
+    print(f"Saved {token_file()}.")
     return 0
 
 

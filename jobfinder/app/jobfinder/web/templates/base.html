@@ -36,9 +36,13 @@
   <a href="/apps" class="{{ 'on' if request.url.path.startswith('/apps') }}">Applications</a>
   <a href="/runs" class="{{ 'on' if request.url.path.startswith('/runs') }}">Runs</a>
   <a href="/settings" class="{{ 'on' if request.url.path.startswith('/settings') }}">Settings</a>
+  <a href="/account" class="{{ 'on' if request.url.path.startswith('/account') }}">Account</a>
+  {% if user and user.is_admin %}<a href="/admin/users" class="{{ 'on' if request.url.path.startswith('/admin') }}">Users</a>{% endif %}
   <span class="spacer"></span>
   {% if last_run %}<span class="meta">Last scan {{ last_run.started_at.strftime('%b %d %H:%M') }} UTC · {{ last_run.new_jobs }} new{% if last_run.finished_at is none %} · running…{% endif %}</span>{% endif %}
   <form method="post" action="/run"><button class="primary">Scan now</button></form>
+  {% if user %}<span class="meta">{{ user.username }}</span>
+  <form method="post" action="/logout"><button>Log out</button></form>{% endif %}
 </header>
 <main>
 {% block body %}{% endblock %}
