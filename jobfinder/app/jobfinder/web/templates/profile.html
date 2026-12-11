@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block body %}
+{% if msg %}<div class="notice {{ '' if msg in ('Saved.',) or msg.startswith('Fill in the new') else 'bad' }}">{{ msg }}</div>{% endif %}
+<form method="post" action="/profile">
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">Profile: your base résumé</h2>
+    <div class="row"><a class="btn" href="/profile/resume.docx">Base résumé (.docx)</a><button class="primary">Save profile</button></div>
+  </div>
+  <p class="small">Every tailored résumé, cover letter and application answer starts from this, and the AI only uses facts written here.
+    Saving also writes a Word copy to <code>documents/base/</code> in your data folder.</p>
+  <div class="grid">
+    <label>Name<input name="name" value="{{ p.name }}" style="width:100%"></label>
+    <label>Headline<input name="headline" value="{{ p.headline }}" style="width:100%"></label>
+    <label>Location<input name="location" value="{{ p.location }}" style="width:100%"></label>
+    <label>Phone<input name="phone" value="{{ p.phone }}" style="width:100%"></label>
+    <label>Email<input name="email" value="{{ p.email }}" style="width:100%"></label>
+    <label>Target titles <span class="small">(comma separated)</span><input name="targetTitles" value="{{ (p.targetTitles or [])|join(', ') }}" style="width:100%"></label>
+    <label>Doing DevOps since<input name="devopsSince" type="number" value="{{ p.devopsSince or '' }}" style="width:100%"></label>
+    <label>Working in IT since<input name="itSince" type="number" value="{{ p.itSince or '' }}" style="width:100%"></label>
+  </div>
+  <label>Professional summary<textarea name="summary" rows="5">{{ p.summary }}</textarea></label>
+</div>
+
+<div class="card">
+  <h2>Skills</h2>
+  <label>Skills section of your résumé <span class="small">(one group per line: <code>Group: item, item, item</code>. Tailoring reorders these but never adds to them.)</span>
+    <textarea name="skillGroups" rows="7">{% for g in p.skillGroups or [] %}{{ g.group }}: {{ (g['items'] or [])|join(', ') }}
+{% endfor %}</textarea></label>
+  <label>Skills you'd defend in an interview <span class="small">(comma separated; kept from the Claude page's matching, for reference)</span>
+    <textarea name="skills" rows="3">{{ (p.skills or [])|join(', ') }}</textarea></label>
+</div>
+
+<div class="card" id="exp">
+  <div class="row" style="justify-content:space-between"><h2 style="margin:0">Experience</h2><button name="add" value="exp">Add role</button></div>
+  <p class="small">Employers, titles and dates stay exactly as written here. Roles that ended in 2014 or later get full bullets; older ones are summarized in one line.</p>
+  {% for e in p.experience or [] %}{% set i = loop.index0 %}
+  <div class="block">
+    <div class="grid">
+      <label>Title<input name="exp-{{ i }}-title" value="{{ e.title }}" style="width:100%"></label>
+      <label>Company<input name="exp-{{ i }}-company" value="{{ e.company }}" style="width:100%"></label>
+      <label>Location<input name="exp-{{ i }}-location" value="{{ e.location }}" style="width:100%"></label>
+      <label>Dates<input name="exp-{{ i }}-dates" value="{{ e.dates }}" placeholder="4/2022 – Present" style="width:100%"></label>
+    </div>
+    <label>Bullets <span class="small">(one per line)</span><textarea name="exp-{{ i }}-bullets" rows="{{ [8, [2, (e.bullets or [])|length + 1]|max]|min }}">{{ (e.bullets or [])|join('\n') }}</textarea></label>
+    <label class="inline small"><input type="checkbox" name="exp-{{ i }}-remove" value="1"> Remove this role on save</label>
+  </div>
+  {% else %}<p class="small">No roles yet.</p>{% endfor %}
+</div>
+
+<div class="card" id="proj">
+  <div class="row" style="justify-content:space-between"><h2 style="margin:0">Projects</h2><button name="add" value="proj">Add project</button></div>
+  <p class="small">Side projects, home labs, open source. They can appear on a tailored résumé when a posting asks for what they show.</p>
+  {% for x in p.projects or [] %}{% set i = loop.index0 %}
+  <div class="block">
+    <div class="grid">
+      <label>Name<input name="proj-{{ i }}-name" value="{{ x.name }}" style="width:100%"></label>
+      <label>Context<input name="proj-{{ i }}-context" value="{{ x.context }}" style="width:100%"></label>
+      <label>Dates<input name="proj-{{ i }}-dates" value="{{ x.dates }}" style="width:100%"></label>
+      <label>Link<input name="proj-{{ i }}-link" value="{{ x.link }}" style="width:100%"></label>
+    </div>
+    <label>Description<textarea name="proj-{{ i }}-description" rows="2">{{ x.description }}</textarea></label>
+    <label>Skills it shows <span class="small">(comma separated)</span><input name="proj-{{ i }}-skills" value="{{ (x.skills or [])|join(', ') }}" style="width:100%"></label>
+    <label class="inline small"><input type="checkbox" name="proj-{{ i }}-remove" value="1"> Remove on save</label>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="card" id="acc">
+  <div class="row" style="justify-content:space-between"><h2 style="margin:0">Accomplishments</h2><button name="add" value="acc">Add</button></div>
+  {% for a in p.accomplishments or [] %}{% set i = loop.index0 %}
+  <div class="block">
+    <label>What you did and the result<textarea name="acc-{{ i }}-text" rows="2">{{ a.text }}</textarea></label>
+    <div class="grid">
+      <label>Role and company<input name="acc-{{ i }}-role" value="{{ a.role }}" style="width:100%"></label>
+      <label>Skills it proves<input name="acc-{{ i }}-skills" value="{{ (a.skills or [])|join(', ') }}" style="width:100%"></label>
+    </div>
+    <label class="inline small"><input type="checkbox" name="acc-{{ i }}-remove" value="1"> Remove on save</label>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h2>Certifications &amp; education</h2>
+  <label>Certifications <span class="small">(one per line)</span><textarea name="certifications" rows="3">{{ (p.certifications or [])|join('\n') }}</textarea></label>
+  <label>Education<input name="education" value="{{ p.education }}" style="width:100%"></label>
+</div>
+
+<div class="card" id="qa">
+  <div class="row" style="justify-content:space-between"><h2 style="margin:0">Application answers</h2><button name="add" value="qa">Add question</button></div>
+  <p class="small">Saved once and used when drafting answers for an application.</p>
+  <div class="grid">
+    {% for key, label, opts in fields %}
+    <label>{{ label }}
+      {% if opts %}<select name="ans-{{ key }}" style="width:100%">{% for o in opts %}<option value="{{ o }}" {{ 'selected' if (p.answers or {}).get(key) == o }}>{{ o or 'Not set' }}</option>{% endfor %}</select>
+      {% else %}<input name="ans-{{ key }}" value="{{ (p.answers or {}).get(key, '') }}" style="width:100%">{% endif %}</label>
+    {% endfor %}
+  </div>
+  <h3>Other questions you get asked</h3>
+  {% for c in (p.answers or {}).get('custom', []) %}{% set i = loop.index0 %}
+  <div class="block">
+    <input name="qa-{{ i }}-q" value="{{ c.q }}" placeholder="Question" style="width:100%">
+    <textarea name="qa-{{ i }}-a" rows="2" placeholder="Your answer">{{ c.a }}</textarea>
+    <label class="inline small"><input type="checkbox" name="qa-{{ i }}-remove" value="1"> Remove on save</label>
+  </div>
+  {% else %}<p class="small">Answers you keep from an application's drafted answers show up here.</p>{% endfor %}
+  <p><button class="primary">Save profile</button></p>
+</div>
+</form>
+
+<div class="card">
+  <details><summary><b>Edit the whole profile as JSON</b> <span class="small">(for pasting or bulk edits)</span></summary>
+    <form method="post" action="/profile"><textarea name="raw_json" rows="18" style="font:12px ui-monospace,monospace">{{ as_json }}</textarea>
+      <button name="save" value="json">Save JSON</button></form>
+  </details>
+</div>
+{% if anchor %}<script>location.hash = "{{ anchor }}";</script>{% endif %}
+{% endblock %}

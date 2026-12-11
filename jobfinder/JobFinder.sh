@@ -11,6 +11,8 @@
 #   ./JobFinder.sh users           list accounts
 #   ./JobFinder.sh adduser <name> [--admin]   create an account (asks for its password)
 #   ./JobFinder.sh passwd <name>   set an account's password
+#   ./JobFinder.sh unlock [name]   clear the 15-minute lockout after too many failed logins
+#   ./JobFinder.sh import <file> [user]   import the export from the Claude-hosted Job Finder page
 #   [user] defaults to ADMIN_USER; every account has its own jobs, sign-ins, Gmail, Telegram and API keys.
 #   ./JobFinder.sh logs            follow the logs
 #   ./JobFinder.sh dbcheck         test the Postgres connection step by step (DNS, TCP, login, schema)
@@ -22,7 +24,9 @@
 #   JOBFINDER_API_KEY=...          optional extra API key for ADMIN_USER (users make their own keys under Account)
 #   TELEGRAM_BOT_TOKEN=...         optional; can also be set in the web UI
 #   LINKEDIN_EMAIL / LINKEDIN_PASSWORD, INDEED_..., DICE_...   optional, for /signin and automatic re-sign-in
-#   ANTHROPIC_API_KEY=...          optional: sort recruiter replies with Claude
+#   OLLAMA_URL / OLLAMA_MODEL      the AI that sorts recruiter replies (e.g. http://127.0.0.1:11434, llama3.1:8b)
+#   JOBFINDER_SECRET_KEY=...       encrypts passwords users save for job sites (created on first run if missing)
+#   ANTHROPIC_API_KEY=...          optional instead of Ollama (AI_PROVIDER=anthropic)
 #   PG_ADMIN_USER / PG_ADMIN_PASSWORD   only for "createdb" (defaults: postgres / none)
 # Ports (set in the environment when you run the script, or in JobFinder.env):
 #   PORT=8080          port the app listens on inside the container (passed to it as -e PORT)
@@ -35,6 +39,14 @@ if [ -f "$TG_LIB" ]; then . "$TG_LIB"; else notify() { :; }; fi
 SECRETS_FILE="/root/.secrets/JobFinder.env"
 if [ -f "$SECRETS_FILE" ]; then set -a; . "$SECRETS_FILE"; set +a; else echo "Missing $SECRETS_FILE" >&2; exit 1; fi
 if [ -z "$JOBFINDER_DB_PASSWORD" ]; then echo "Set JOBFINDER_DB_PASSWORD in $SECRETS_FILE" >&2; exit 1; fi
+if [ -z "$JOBFINDER_SECRET_KEY" ] && [ -z "${1:-}" ]; then
+    # Encrypts saved job-site passwords. Keep it: if it changes, users have to save their passwords again.
+    JOBFINDER_SECRET_KEY=$(openssl rand -hex 32)
+    printf '\n# Encrypts job-site passwords users save (added by JobFinder.sh). Keep it; changing it loses saved passwords.\nJOBFINDER_SECRET_KEY=%s\n' \
+        "$JOBFINDER_SECRET_KEY" >> "$SECRETS_FILE"
+    export JOBFINDER_SECRET_KEY
+    echo "Added JOBFINDER_SECRET_KEY to $SECRETS_FILE."
+fi
 if [ -z "${ADMIN_PASSWORD:-$WEB_PASSWORD}" ] && [ -z "${1:-}" ]; then
     echo "Note: ADMIN_USER / ADMIN_PASSWORD aren't set in $SECRETS_FILE, so no admin account will be created." >&2
 fi
@@ -42,9 +54,9 @@ fi
 DockerDataHome=/opt/port
 ContainerName=JobFinder
 ImageName=containerrepo.vail-industries.com/jobfinder:latest
-export PORT="${PORT:-9090}"                    # app's listen port inside the container
-HOST_PORT="${HOST_PORT:-9090}"                 # published port on the docker host
-HOST_IP="${HOST_IP:-172.16.248.11}"                # localhost only by default
+export PORT="${PORT:-8080}"                    # app's listen port inside the container
+HOST_PORT="${HOST_PORT:-8088}"                 # published port on the docker host
+HOST_IP="${HOST_IP:-127.0.0.1}"                # localhost only by default
 for p in "$PORT" "$HOST_PORT"; do
     case "$p" in ''|*[!0-9]*) echo "PORT and HOST_PORT must be numbers (got '$p')" >&2; exit 1 ;; esac
     if [ "$p" -lt 1 ] || [ "$p" -gt 65535 ]; then echo "Port $p is out of range (1-65535)" >&2; exit 1; fi
@@ -54,8 +66,8 @@ if [ "$HOST_IP" = "0.0.0.0" ]; then CheckUrl="http://127.0.0.1:$HOST_PORT"; else
 PUID=1000
 PGID=1000
 # --- your PostgreSQL container ---
-PgContainer=Postgres                           # container name (also its host name on PgNetwork)
-PgNetwork=host                             # docker network your Postgres container is on
+PgContainer=postgres                           # container name (also its host name on PgNetwork)
+PgNetwork=postgres                             # docker network your Postgres container is on, or "host" if it uses host networking
 PgPort=5432
 PgDb=jobfinder
 PgUser=jobfinder
@@ -147,15 +159,21 @@ SQL
         exec docker exec -it $ContainerName jobfinder adduser "${2:?usage: $0 adduser <name> [--admin]}" ${3:+"$3"} ;;
     passwd)
         exec docker exec -it $ContainerName jobfinder passwd "${2:?usage: $0 passwd <name>}" ;;
+    unlock)
+        exec docker exec $ContainerName jobfinder unlock ${2:+"$2"} ;;
+    import)
+        # ./JobFinder.sh import job-finder-export.json [user]   (default user: ADMIN_USER)
+        [ -f "${2:-}" ] || { echo "usage: $0 import <export.json> [user]" >&2; exit 2; }
+        exec docker exec -i $ContainerName jobfinder import - ${3:+--user "$3"} < "$2" ;;
     logs)
         exec docker logs -f $ContainerName ;;
     dbcheck)
         # Tests the connection from a throwaway container on PgNetwork, so it works even when JobFinder won't start.
         check_pg || exit 1
-        exec docker run --rm --network $PgNetwork -e DATABASE_URL -e PGPASSWORD $ImageName dbcheck ;;
+        exec docker run --rm --network $PgNetwork -e DATABASE_URL -e PGPASSWORD $ImageName dbcheck ;;   # host mode: --network host
     "") ;;
     *)
-        echo "Unknown option $1 (createdb | dbcheck | signin <site> [user] | gmail [user] | scan [user] | users | adduser <name> | passwd <name> | logs)" >&2; exit 2 ;;
+        echo "Unknown option $1 (createdb | dbcheck | signin <site> [user] | gmail [user] | scan [user] | users | adduser <name> | passwd <name> | unlock [name] | import <file> [user] | logs)" >&2; exit 2 ;;
 esac
 
 mkdir -p $ContDataHome/data
@@ -168,7 +186,7 @@ docker container rm $ContainerName
 docker image pull $ImageName
 
 # --- jobfinder: web UI + API ($PORT), scheduler, Telegram bot; Chromium needs --shm-size ---
-ContainerMounts="--user $PUID:$PGID $NetArgs --shm-size=1g -e PORT -v $ContDataHome/data:/data -e DATABASE_URL -e PGPASSWORD -e JOBFINDER_API_KEY -e ADMIN_USER -e ADMIN_PASSWORD -e WEB_USER -e WEB_PASSWORD -e COOKIE_SECURE -e SESSION_DAYS -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
+ContainerMounts="--user $PUID:$PGID $NetArgs --shm-size=1g -e PORT -v $ContDataHome/data:/data -e DATABASE_URL -e PGPASSWORD -e JOBFINDER_API_KEY -e ADMIN_USER -e ADMIN_PASSWORD -e WEB_USER -e WEB_PASSWORD -e COOKIE_SECURE -e SESSION_DAYS -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e HIMALAYAS_EMAIL -e HIMALAYAS_PASSWORD -e JOBFINDER_SECRET_KEY -e AI_PROVIDER -e OLLAMA_URL -e OLLAMA_MODEL -e OLLAMA_MODEL_WRITING -e OLLAMA_MODEL_SORTING -e OLLAMA_API_KEY -e OLLAMA_TIMEOUT -e OLLAMA_GEN_TIMEOUT -e OLLAMA_NUM_CTX -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
 echo docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 

@@ -9,14 +9,14 @@ import pathlib
 import secrets
 import time
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 
-from .. import db, gmail, notify, users
+from .. import ai, db, documents, gmail, notify, users, vault
 from ..browser import SITES
-from ..logins import credentials, manager
+from ..logins import credentials, forget_credentials, manager, save_credentials, saved_credentials
 from ..rules import slug
 from ..worker import request_scan
 
@@ -104,8 +104,207 @@ def job_detail(request: Request, job_id: str):
     job = db.query_one("SELECT * FROM jobs WHERE id=%s", (job_id,))
     if not job:
         raise HTTPException(404)
-    return render(request, "job.html", job=job,
-                  app_row=db.query_one("SELECT * FROM apps WHERE id=%s", (job_id,)))
+    tasks = {k: documents.task(job_id, k) for k in ("resume", "cover", "kit")}
+    running = any(t and t["state"] == "running" for t in tasks.values())
+    return render(request, "job.html", job=job, app_row=db.query_one("SELECT * FROM apps WHERE id=%s", (job_id,)),
+                  res=documents.get_resume(job_id), kit=documents.get_kit(job_id), tasks=tasks, running=running,
+                  has_profile=documents.has_profile(), ai=ai.describe(), msg=request.query_params.get("msg", ""))
+
+
+# ---- profile, tailored résumés, cover letters, application kits ----------------------------------------------
+def _lines(text: str) -> list[str]:
+    return [l.strip() for l in (text or "").splitlines() if l.strip()]
+
+
+def _csv(text: str) -> list[str]:
+    return [x.strip() for x in (text or "").split(",") if x.strip()]
+
+
+def _groups(text: str) -> list[dict]:
+    out = []
+    for line in _lines(text):
+        group, _, items = line.partition(":")
+        out.append({"group": group.strip(), "items": _csv(items)} if items else {"group": "Skills", "items": _csv(group)})
+    return out
+
+
+def _indexed(form, prefix: str, fields: tuple[str, ...]) -> list[dict]:
+    """Rows posted as <prefix>-<n>-<field>; rows ticked <prefix>-<n>-remove are dropped."""
+    idx = sorted({int(k.split("-")[1]) for k in form.keys() if k.startswith(prefix + "-") and k.split("-")[1].isdigit()})
+    rows = []
+    for i in idx:
+        if form.get(f"{prefix}-{i}-remove"):
+            continue
+        rows.append({f: (form.get(f"{prefix}-{i}-{f}") or "").strip() for f in fields})
+    return rows
+
+
+def _year(v):
+    try:
+        return int(str(v).strip()) if str(v).strip() else None
+    except ValueError:
+        return None
+
+
+@app.get("/profile", response_class=HTMLResponse)
+def profile_page(request: Request, msg: str = ""):
+    return render(request, "profile.html", p=documents.get_profile(), fields=documents.ANSWER_FIELDS, msg=msg,
+                  as_json=json.dumps(documents.get_profile(), indent=2))
+
+
+@app.post("/profile")
+async def profile_save(request: Request):
+    form = await request.form()
+    p = documents.get_profile()
+    if form.get("raw_json") is not None and form.get("save") == "json":
+        try:
+            data = json.loads(form["raw_json"])
+            if not isinstance(data, dict):
+                raise ValueError("The profile must be a JSON object.")
+        except ValueError as e:
+            return RedirectResponse("/profile?msg=" + urllib.parse.quote(f"Not saved: {e}"), status_code=303)
+        await run_in_threadpool(documents.save_profile, {**documents.empty_profile(), **data})
+        return RedirectResponse("/profile?msg=Saved.", status_code=303)
+    for k in ("name", "headline", "location", "phone", "email", "summary", "education"):
+        p[k] = (form.get(k) or "").strip()
+    p["targetTitles"], p["skills"] = _csv(form.get("targetTitles")), _csv(form.get("skills"))
+    p["devopsSince"], p["itSince"] = _year(form.get("devopsSince")), _year(form.get("itSince"))
+    p["skillGroups"], p["certifications"] = _groups(form.get("skillGroups")), _lines(form.get("certifications"))
+    p["experience"] = [{**e, "bullets": _lines(e["bullets"])}
+                       for e in _indexed(form, "exp", ("title", "company", "location", "dates", "bullets"))
+                       if e["title"] or e["company"]]
+    p["projects"] = [{**x, "skills": _csv(x["skills"])}
+                     for x in _indexed(form, "proj", ("name", "context", "dates", "link", "description", "skills")) if x["name"]]
+    p["accomplishments"] = [{**a, "skills": _csv(a["skills"])} for a in _indexed(form, "acc", ("text", "role", "skills")) if a["text"]]
+    answers = {k: (form.get(f"ans-{k}") or "").strip() for k, _, _ in documents.ANSWER_FIELDS}
+    answers["custom"] = [x for x in _indexed(form, "qa", ("q", "a")) if x["q"]]
+    p["answers"] = answers
+    add = form.get("add")
+    if add == "exp":
+        p["experience"].insert(0, {"title": "", "company": "", "location": "", "dates": "", "bullets": []})
+    elif add == "proj":
+        p["projects"].append({"name": "", "context": "", "dates": "", "link": "", "description": "", "skills": []})
+    elif add == "acc":
+        p["accomplishments"].insert(0, {"text": "", "role": "", "skills": []})
+    elif add == "qa":
+        p["answers"]["custom"].append({"q": "", "a": ""})
+    if add:
+        # Show the empty row without saving it yet (empty rows are dropped on save).
+        return render(request, "profile.html", p=p, fields=documents.ANSWER_FIELDS, msg="Fill in the new row, then Save profile.",
+                      as_json=json.dumps(p, indent=2), anchor=add)
+    await run_in_threadpool(documents.save_profile, p)
+    return RedirectResponse("/profile?msg=Saved.", status_code=303)
+
+
+def _docx(data: bytes, name: str) -> Response:
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/profile/resume.docx")
+def profile_docx():
+    return _docx(documents.resume_docx(documents.base_resume(documents.get_profile())), documents.filename("base", None))
+
+
+def _job_done(job_id: str, msg: str = "", anchor: str = "docs") -> RedirectResponse:
+    return RedirectResponse(f"/jobs/{urllib.parse.quote(job_id)}" + (f"?msg={urllib.parse.quote(msg)}" if msg else "")
+                            + f"#{anchor}", status_code=303)
+
+
+@app.post("/jobs/{job_id}/resume/{action}")
+async def resume_action(request: Request, job_id: str, action: str):
+    form = await request.form()
+    if action == "tailor":
+        if not ai.describe()["ready"]:
+            return _job_done(job_id, "No AI is set up: add OLLAMA_URL and OLLAMA_MODEL to JobFinder.env.")
+        if not documents.has_profile():
+            return _job_done(job_id, "Fill in your profile first: tailoring starts from it.")
+        documents.start(job_id, "resume")
+        return _job_done(job_id)
+    if action == "base":
+        await run_in_threadpool(documents.save_resume, job_id, documents.base_resume(documents.get_profile()), None, "base")
+        return _job_done(job_id, "Started from your base résumé. Edit it below.")
+    if action == "delete":
+        db.execute("DELETE FROM resumes WHERE job_id=%s", (job_id,))
+        return _job_done(job_id, "Tailored résumé and cover letter deleted.")
+    if action == "save":
+        cur = documents.get_resume(job_id)
+        if not cur:
+            raise HTTPException(404)
+        r = dict(cur["resume"])
+        r["contact"] = _lines(form.get("contact"))
+        for k in ("name", "headline", "summary", "earlier", "education"):
+            r[k] = (form.get(k) or "").strip()
+        r["skills"], r["certifications"] = _groups(form.get("skills")), _lines(form.get("certifications"))
+        r["experience"] = [{**e, "bullets": _lines(e["bullets"])}
+                           for e in _indexed(form, "exp", ("title", "company", "location", "dates", "bullets"))
+                           if e["title"] or e["company"]]
+        r["projects"] = [{"name": n.strip(), "description": d.strip()}
+                         for n, _, d in (l.partition(":") for l in _lines(form.get("projects")))]
+        await run_in_threadpool(documents.save_resume, job_id, r, None, "edited")
+        return _job_done(job_id, "Résumé saved.")
+    raise HTTPException(404)
+
+
+@app.post("/jobs/{job_id}/cover/{action}")
+def cover_action(job_id: str, action: str, letter: str = Form("")):
+    if action == "draft":
+        if not ai.describe()["ready"]:
+            return _job_done(job_id, "No AI is set up: add OLLAMA_URL and OLLAMA_MODEL to JobFinder.env.")
+        documents.start(job_id, "cover")
+        return _job_done(job_id)
+    if action == "save":
+        if not documents.get_resume(job_id):
+            documents.save_resume(job_id, documents.base_resume(documents.get_profile()), letter, "base")
+        else:
+            documents.save_resume(job_id, cover=letter)
+        return _job_done(job_id, "Cover letter saved.", "cover")
+    raise HTTPException(404)
+
+
+@app.post("/jobs/{job_id}/kit/{action}")
+async def kit_action(request: Request, job_id: str, action: str):
+    form = await request.form()
+    if action == "draft":
+        if not ai.describe()["ready"]:
+            return _job_done(job_id, "No AI is set up: add OLLAMA_URL and OLLAMA_MODEL to JobFinder.env.", "kit")
+        questions = (form.get("questions") or "").strip()
+        if not questions:
+            return _job_done(job_id, "Paste at least one question.", "kit")
+        documents.save_kit(job_id, questions, (documents.get_kit(job_id) or {}).get("qa") or [])
+        documents.start(job_id, "kit", questions)
+        return _job_done(job_id, "", "kit")
+    kit = documents.get_kit(job_id) or {"questions": "", "qa": []}
+    qa = [x for x in _indexed(form, "qa", ("q", "a")) if x["q"]]
+    if action == "save":
+        documents.save_kit(job_id, (form.get("questions") or kit["questions"]).strip(), qa)
+        return _job_done(job_id, "Answers saved.", "kit")
+    if action.startswith("keep-") and action[5:].isdigit():
+        i = int(action[5:])
+        if i < len(qa):
+            documents.save_kit(job_id, kit["questions"], qa)
+            p = documents.get_profile()
+            custom = p["answers"].setdefault("custom", [])
+            custom[:] = [c for c in custom if c.get("q") != qa[i]["q"]] + [qa[i]]
+            documents.save_profile(p)
+            return _job_done(job_id, "Saved to your standard answers in Profile.", "kit")
+    raise HTTPException(404)
+
+
+@app.get("/jobs/{job_id}/{kind}.{ext}")
+def job_document(job_id: str, kind: str, ext: str):
+    r = documents.get_resume(job_id)
+    job = db.query_one("SELECT title, company FROM jobs WHERE id=%s", (job_id,))
+    if not r or kind not in ("resume", "cover") or ext not in ("docx", "txt"):
+        raise HTTPException(404)
+    if kind == "cover" and not r["cover_letter"]:
+        raise HTTPException(404, "No cover letter yet.")
+    text = documents.resume_text(r["resume"]) if kind == "resume" else r["cover_letter"]
+    if ext == "txt":
+        return Response(text, media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{documents.filename(kind, job, "txt")}"'})
+    data = documents.resume_docx(r["resume"]) if kind == "resume" else documents.text_docx("Cover letter", text)
+    return _docx(data, documents.filename(kind, job))
 
 
 @app.post("/jobs/{job_id}/status")
@@ -178,14 +377,18 @@ def settings(request: Request, saved: str = ""):
     token = tg.get("botToken") or ""
     tg["tokenHint"] = "set in .env" if env_token else (f"…{token[-6:]}" if token else "")
     logins = db.query("SELECT * FROM site_logins ORDER BY site")
+    creds = saved_credentials()
     for r in logins:
         r["has_password"] = all(credentials(r["site"]))
+        r["saved"] = creds.get(r["site"])
     return render(request, "settings.html", saved=saved, crit=db.get_setting("criteria"),
                   sched=db.get_setting("schedule"), limits=db.get_setting("limits"), gm=db.get_setting("gmail"),
                   gmail_ok=gmail.available(), tg=tg, logins=logins,
                   searches=db.query("SELECT * FROM saved_searches ORDER BY site, name"),
                   watch=db.query("SELECT * FROM watch ORDER BY name"),
-                  claude_key=bool(os.environ.get("ANTHROPIC_API_KEY")))
+                  claude_key=bool(os.environ.get("ANTHROPIC_API_KEY")), vault_ok=vault.available(),
+                  ai=ai.describe(), ai_tasks=ai.TASKS, ai_pulled=ai.pulled_models(), ai_mine=ai.account_models(),
+                  ai_server={t: ai.server_model(t) for t in ai.TASKS})
 
 
 def done(section: str) -> RedirectResponse:
@@ -223,9 +426,9 @@ def save_schedule(cron: str = Form(...), timezone: str = Form("America/New_York"
 
 
 @app.post("/settings/gmail")
-def save_gmail(enabled: str = Form(""), use_claude: str = Form(""), linkedin_senders: str = Form(""),
+def save_gmail(enabled: str = Form(""), use_ai: str = Form(""), linkedin_senders: str = Form(""),
                indeed_senders: str = Form(""), dice_senders: str = Form(""), ats_domains: str = Form("")):
-    db.update_setting("gmail", enabled=bool(enabled), useClaude=bool(use_claude), atsDomains=lines(ats_domains),
+    db.update_setting("gmail", enabled=bool(enabled), useAI=bool(use_ai), useClaude=False, atsDomains=lines(ats_domains),
                       alertSenders={"linkedin": lines(linkedin_senders), "indeed": lines(indeed_senders),
                                     "dice": lines(dice_senders)})
     return done("gmail")
@@ -266,6 +469,32 @@ def telegram_test():
 @app.post("/settings/logins/{site}")
 def save_login(site: str, enabled: str = Form(""), mode: str = Form("session")):
     db.execute("UPDATE site_logins SET enabled=%s, mode=%s WHERE site=%s", (bool(enabled), mode, site))
+    return done("logins")
+
+
+@app.post("/settings/ai")
+def save_ai(writing: str = Form(""), sorting: str = Form("")):
+    db.update_setting("ai", writing=writing.strip(), sorting=sorting.strip())
+    return done("ai")
+
+
+@app.post("/settings/ai/test")
+def ai_test(task: str = Form("sorting")):
+    ok, msg = ai.test(task if task in ai.TASKS else "sorting")
+    return RedirectResponse(f"/settings?saved=ai-test:{'ok' if ok else 'fail'}:{urllib.parse.quote(msg)}#ai",
+                            status_code=303)
+
+
+@app.post("/settings/credentials/{site}")
+def save_site_credentials(site: str, action: str = Form("save"), email: str = Form(""), password: str = Form("")):
+    _site(site)
+    if action == "forget":
+        forget_credentials(site)
+        return done("logins")
+    try:
+        save_credentials(site, email, password or None)
+    except (ValueError, vault.VaultError) as e:
+        return RedirectResponse(f"/settings?saved=logins-failed:{urllib.parse.quote(str(e)[:150])}#logins", status_code=303)
     return done("logins")
 
 
@@ -337,8 +566,13 @@ def login_submit(request: Request, username: str = Form(""), password: str = For
     user = users.authenticate(username, password, ip)
     if not user:
         return _login_page(request, "Wrong username or password.", _safe_next(next), 401)
-    resp = RedirectResponse(_safe_next(next), status_code=303)
     secure = os.environ.get("COOKIE_SECURE", "").lower() in ("1", "true", "yes") or request.url.scheme == "https"
+    if secure and request.url.scheme != "https":
+        # A Secure cookie sent over plain http is dropped by the browser, which looks like a login that silently fails.
+        return _login_page(request, "Your password is right, but COOKIE_SECURE is on and this page is plain http, so your "
+                           "browser would drop the login cookie. Open Job Finder over https, or remove COOKIE_SECURE "
+                           "from JobFinder.env and redeploy.", _safe_next(next), 400)
+    resp = RedirectResponse(_safe_next(next), status_code=303)
     resp.set_cookie(COOKIE, users.new_session(user["id"]), max_age=users.SESSION_DAYS * 86400,
                     httponly=True, samesite="lax", secure=secure, path="/")
     return resp
@@ -380,6 +614,23 @@ def account_password(request: Request, current: str = Form(""), new: str = Form(
 def account_key_create(request: Request, name: str = Form("")):
     key = users.create_api_key(request.state.user["id"], name)
     return account(request, msg="Key created. Copy it now: it won't be shown again.", new_key=key)
+
+
+@app.post("/account/import")
+async def account_import(request: Request, export: UploadFile = File(...)):
+    """Imports the JSON from the Claude-hosted Job Finder page into the signed-in account."""
+    from .. import importer
+
+    raw = await export.read(100 * 1024 * 1024 + 1)
+    if len(raw) > 100 * 1024 * 1024:
+        msg = "That file is over 100 MB."
+    else:
+        try:
+            data = importer.load(raw.decode("utf-8-sig"))
+            msg = "Import done: " + importer.summary(await run_in_threadpool(importer.run, data))
+        except (ValueError, UnicodeDecodeError) as e:
+            msg = f"Import failed: {e}"
+    return RedirectResponse("/account?msg=" + urllib.parse.quote(msg[:900]) + "#import", status_code=303)
 
 
 @app.post("/account/keys/{key_id}/revoke")
@@ -448,23 +699,26 @@ def admin_user_action(request: Request, uid: int, action: str, password: str = F
 # ---- site sign-in pages (same steps as the API) ---------------------------------------------------------
 def _site(site: str) -> str:
     if site not in SITES:
-        raise HTTPException(404, f"Unknown site {site}. Use linkedin, indeed or dice.")
+        raise HTTPException(404, f"Unknown site {site}. Use linkedin, indeed, dice or himalayas.")
     return site
 
 
 @app.get("/logins/{site}", response_class=HTMLResponse)
 def login_page(request: Request, site: str, msg: str = ""):
     st = manager.status(_site(site))
-    email, _ = credentials(site)
-    return render(request, "login.html", site=site, st=st, msg=msg, env_email=email or "", ts=int(time.time()))
+    email, password = credentials(site)
+    return render(request, "login.html", site=site, st=st, msg=msg, env_email=email or "", has_saved_pw=bool(password),
+                  vault_ok=vault.available(), ts=int(time.time()))
 
 
 @app.post("/logins/{site}/{step}")
 def login_step(site: str, step: str, email: str = Form(""), password: str = Form(""), code: str = Form(""),
-               cookies: str = Form("")):
+               cookies: str = Form(""), remember: str = Form("")):
     _site(site)
     try:
         if step == "start":
+            if remember and email:
+                save_credentials(site, email, password or None)
             r = manager.start(site, email or None, password or None)
         elif step == "code":
             r = manager.code(site, code)
@@ -479,7 +733,7 @@ def login_step(site: str, step: str, email: str = Form(""), password: str = Form
         else:
             raise HTTPException(404)
         msg = f"{r['state'].replace('_', ' ')}. {r.get('message', '')}".strip()
-    except (ValueError, RuntimeError) as e:
+    except (ValueError, RuntimeError, vault.VaultError) as e:
         msg = str(e)
     return RedirectResponse(f"/logins/{site}?msg={urllib.parse.quote(msg[:300])}", status_code=303)
 

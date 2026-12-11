@@ -34,6 +34,13 @@ SITES = {
         "login_url": re.compile(r"secure\.indeed\.com/(auth|account/login)", re.I),
         "cookie": None,
     },
+    "himalayas": {
+        "home": "https://himalayas.app",
+        "login": "https://himalayas.app/login",
+        "check": "https://himalayas.app/settings",          # redirects to /login when signed out
+        "login_url": re.compile(r"himalayas\.app/(login|signup)", re.I),
+        "cookie": None,
+    },
     "dice": {
         "home": "https://www.dice.com",
         "login": "https://www.dice.com/dashboard/login",

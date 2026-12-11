@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
-{% if msg %}<div class="notice {{ '' if 'created' in msg or 'revoked' in msg else 'bad' }}">{{ msg }}</div>{% endif %}
+{% if msg %}<div class="notice {{ '' if 'created' in msg or 'revoked' in msg or msg.startswith('Import done') else 'bad' }}">{{ msg }}</div>{% endif %}
 {% if new_key %}
 <div class="card">
   <h2>Your new API key</h2>
@@ -39,6 +39,18 @@
     {% endfor %}
   </table>
   {% endif %}
+</div>
+
+<div class="card" id="import">
+  <h2>Import from the Claude Job Finder page</h2>
+  <p class="small">On that page open <b>Settings → Export everything (.json)</b>, then upload the file here. It goes into
+    <b>this</b> account: jobs (with their saved / applied / dismissed status), applications, follow-ups, watched companies,
+    search phrases, saved searches, your profile, tailored résumés with cover letters and application kits.
+    Safe to run again; nothing already here is overwritten.</p>
+  <form method="post" action="/account/import" enctype="multipart/form-data" class="row">
+    <input type="file" name="export" accept=".json,application/json" required>
+    <button class="primary">Import</button>
+  </form>
 </div>
 
 <div class="card">

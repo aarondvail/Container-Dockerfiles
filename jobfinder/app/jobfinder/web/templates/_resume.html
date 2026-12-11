@@ -1,0 +1,15 @@
+<article class="paper" aria-label="Résumé preview">
+  <h1>{{ r.name }}</h1>
+  <div class="contact">{{ (r.contact or [])|join('  |  ') }}</div>
+  {% if r.headline %}<div class="headline">{{ r.headline }}</div>{% endif %}
+  {% if r.summary %}<h4>Summary</h4><p style="margin:0">{{ r.summary }}</p>{% endif %}
+  {% if r.skills %}<h4>Skills</h4>{% for s in r.skills %}<div><b>{{ s.group }}:</b> {{ (s['items'] or [])|join(', ') }}</div>{% endfor %}{% endif %}
+  {% if r.experience %}<h4>Experience</h4>
+  {% for e in r.experience %}<div><div class="role"><span>{{ e.title }} · {{ e.company }}</span><span>{{ e.dates }}</span></div>
+    {% if e.location %}<div class="sub">{{ e.location }}</div>{% endif %}
+    <ul>{% for b in e.bullets or [] %}<li>{{ b }}</li>{% endfor %}</ul></div>{% endfor %}{% endif %}
+  {% if r.earlier %}<p>{{ r.earlier }}</p>{% endif %}
+  {% if r.projects %}<h4>Projects</h4>{% for x in r.projects %}<div><b>{{ x.name }}:</b> {{ x.description }}</div>{% endfor %}{% endif %}
+  {% if r.certifications %}<h4>Certifications</h4><ul>{% for c in r.certifications %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+  {% if r.education %}<h4>Education</h4><p style="margin:0">{{ r.education }}</p>{% endif %}
+</article>

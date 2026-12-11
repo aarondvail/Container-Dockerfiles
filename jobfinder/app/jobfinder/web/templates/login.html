@@ -25,9 +25,12 @@
   {% else %}
     <form method="post" action="/logins/{{ site }}/start" class="grid">
       <label>Email<input name="email" value="{{ env_email }}" autocomplete="username" style="width:100%"></label>
-      <label>Password <span class="small">(leave empty to use .env, or to get an emailed code where the site offers one)</span>
+      <label>Password <span class="small">({{ 'leave empty to use your saved password' if has_saved_pw else 'leave empty to get an emailed code where the site offers one' }})</span>
         <input name="password" type="password" autocomplete="current-password" style="width:100%"></label>
-      <div><button class="primary">Sign in</button></div>
+      <div>
+        <label class="inline"><input type="checkbox" name="remember" value="1" {{ '' if vault_ok else 'disabled' }}>
+          Save this email and password{{ '' if vault_ok else ' (needs JOBFINDER_SECRET_KEY)' }}</label>
+        <button class="primary">Sign in</button></div>
     </form>
     <form method="post" action="/logins/{{ site }}/check" style="margin-top:8px"><button>Check the saved session</button></form>
   {% endif %}

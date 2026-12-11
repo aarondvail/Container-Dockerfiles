@@ -38,7 +38,11 @@ DEFAULT_SETTINGS = {
         "replyExcludeSenders": ["newsletters-noreply@linkedin.com", "indeedapply@indeed.com"],
         "atsDomains": ["myworkday.com", "greenhouse", "lever.co", "icims", "dayforce", "ultipro",
                        "smartrecruiters", "jobvite", "taleo", "ashby", "njoyn", "workable", "bamboohr"],
-        "useClaude": False,       # classify recruiter mail with the Anthropic API when ANTHROPIC_API_KEY is set
+        "useAI": False,           # sort recruiter mail with the AI from ai.py (Ollama via OLLAMA_URL, or Anthropic)
+    },
+    "ai": {
+        "writing": "",            # Ollama model for résumés, cover letters, answers ("" = OLLAMA_MODEL_WRITING / OLLAMA_MODEL)
+        "sorting": "",            # Ollama model for sorting email ("" = OLLAMA_MODEL_SORTING / OLLAMA_MODEL)
     },
     "telegram": {
         "enabled": False,

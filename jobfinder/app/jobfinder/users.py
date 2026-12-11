@@ -181,6 +181,8 @@ def ensure_env_admin() -> dict | None:
         changes.append("admin rights restored")
     if changes:
         log.info("account %s: %s", name, ", ".join(changes))
+        clear_failures(name)
+    log.info("admin account from ADMIN_USER: %s (ADMIN_PASSWORD is %d characters)", name, len(password))
     return get_user(name)
 
 
@@ -265,6 +267,12 @@ def delete_user(uid: int) -> None:
 
 
 # ---- logins ------------------------------------------------------------------------------------------------
+def clear_failures(username: str | None = None) -> int:
+    if username:
+        return _db().global_exec("DELETE FROM auth.login_failures WHERE lower(username)=lower(%s)", (username,))
+    return _db().global_exec("DELETE FROM auth.login_failures")
+
+
 def too_many_failures(username: str, ip: str) -> bool:
     db = _db()
     db.global_exec("DELETE FROM auth.login_failures WHERE at < now() - interval '1 day'")
@@ -280,6 +288,8 @@ def authenticate(username: str, password: str, ip: str = "") -> dict | None:
                         ((username or "").strip(),))
     ok = verify_password(password or "", row["password_hash"] if row else _DUMMY_HASH)
     if not (row and ok and not row["disabled"]):
+        why = "no such account" if not row else ("account is disabled" if row["disabled"] and ok else "wrong password")
+        log.warning("login failed for %r from %s: %s", (username or "")[:100], ip or "?", why)
         db.global_exec("INSERT INTO auth.login_failures (username, ip) VALUES (%s,%s)", ((username or "")[:100], ip))
         return None
     db.global_exec("UPDATE auth.users SET last_login_at=now() WHERE id=%s", (row["id"],))

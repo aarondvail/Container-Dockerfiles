@@ -3,6 +3,8 @@
 {% if saved %}
   {% if saved.startswith('telegram-test-failed') %}<div class="notice bad">Telegram test failed: {{ saved.split(':', 1)[1] }}</div>
   {% elif saved == 'telegram-test-ok' %}<div class="notice">Test message sent.</div>
+  {% elif saved.startswith('logins-failed:') %}<div class="notice bad">Login not saved: {{ saved.split(':', 1)[1] }}</div>
+  {% elif saved.startswith('ai-test:') %}<div class="notice {{ '' if saved.startswith('ai-test:ok') else 'bad' }}">{{ saved.split(':', 2)[2] }}</div>
   {% else %}<div class="notice">Saved.</div>{% endif %}
 {% endif %}
 
@@ -63,7 +65,8 @@
   <p class="small">Signing in lets saved searches run as you. Open a site below to sign in: enter your email and password,
     and if the site emails or texts a code, enter that too. If a site shows a CAPTCHA, import cookies from your own browser on the same page.
     The same steps are available over the API (<code>/api/logins/&lt;site&gt;/start</code>, <code>/code</code>, <code>/cookies</code>) and in Telegram (<code>/signin linkedin</code>, <code>/code linkedin 123456</code>).
-    Passwords are never stored. "Also sign in again with my password" uses <code>SITE_EMAIL</code> / <code>SITE_PASSWORD</code> from the container's environment
+    You can save your email and password per site (encrypted with the server's <code>JOBFINDER_SECRET_KEY</code>; only you
+    can use them, and they're never shown again). With a saved password, "Also sign in again with my password" signs back in
     when a session ends; if the site then wants a code or a check, the scan stops and Telegram asks you.
     Automated use of a signed-in account can go against a site's terms and may get the account limited.</p>
   <table>
@@ -76,10 +79,22 @@
       <td><input type="checkbox" name="enabled" value="1" {{ 'checked' if l.enabled }}></td>
       <td><select name="mode">
         <option value="session" {{ 'selected' if l.mode == 'session' }}>Session only (I sign in myself)</option>
-        <option value="password" {{ 'selected' if l.mode == 'password' }} {{ '' if l.has_password else 'disabled' }}>Also sign in again with my password{{ '' if l.has_password else ' (set ' ~ l.site|upper ~ '_EMAIL/_PASSWORD)' }}</option>
+        <option value="password" {{ 'selected' if l.mode == 'password' }} {{ '' if l.has_password else 'disabled' }}>Also sign in again with my password{{ '' if l.has_password else ' (save a password below)' }}</option>
       </select></td>
       <td><button>Save</button></td>
     </form></tr>
+    <tr><td></td><td colspan="4">
+      <form method="post" action="/settings/credentials/{{ l.site }}" class="row">
+        <span class="small">Saved login:</span>
+        {% if l.saved %}<span class="pill ok">{{ l.saved.email }}{{ ' + password' if l.saved.has_password else '' }}</span>{% endif %}
+        <input name="email" placeholder="Email" value="{{ l.saved.email if l.saved else '' }}" autocomplete="off" size="24">
+        <input name="password" type="password" placeholder="{{ 'Password (empty = keep saved)' if l.saved and l.saved.has_password else 'Password' }}"
+               autocomplete="new-password" size="22" {{ '' if vault_ok else 'disabled' }}>
+        <button name="action" value="save">Save login</button>
+        {% if l.saved %}<button name="action" value="forget" class="link">Forget</button>{% endif %}
+        {% if not vault_ok %}<span class="small">Passwords need JOBFINDER_SECRET_KEY in JobFinder.env.</span>{% endif %}
+      </form>
+    </td></tr>
     {% endfor %}
   </table>
 </div>
@@ -129,13 +144,47 @@
   <form method="post" action="/settings/telegram/test"><button>Send a test message</button></form>
 </div>
 
+<div class="card" id="ai">
+  <h2>AI models</h2>
+  {% if ai.provider == 'ollama' %}
+  <p class="small">Ollama at <code>{{ ai.detail }}</code>. Pick a model for each job; "Server default" uses the model set in JobFinder.env.
+    These choices are for your account only.{% if not ai_pulled %} <b>Couldn't list the server's models</b> (is Ollama reachable?), so type a name instead.{% endif %}</p>
+  <form method="post" action="/settings/ai">
+    <div class="grid">
+    {% for t, label in ai_tasks.items() %}
+      <label>{{ label }}
+        {% if ai_pulled %}
+        <select name="{{ t }}" style="width:100%">
+          <option value="">Server default ({{ ai_server[t] }})</option>
+          {% for m in ai_pulled %}<option value="{{ m }}" {{ 'selected' if ai_mine.get(t) == m }}>{{ m }}</option>{% endfor %}
+          {% if ai_mine.get(t) and ai_mine.get(t) not in ai_pulled %}<option value="{{ ai_mine.get(t) }}" selected>{{ ai_mine.get(t) }} (not pulled)</option>{% endif %}
+        </select>
+        {% else %}<input name="{{ t }}" value="{{ ai_mine.get(t, '') }}" placeholder="{{ ai_server[t] }}" style="width:100%">{% endif %}
+        <span class="small">In use: <b>{{ ai.models[t] }}</b></span>
+      </label>
+    {% endfor %}
+    </div>
+    <button class="primary">Save models</button>
+  </form>
+  <div class="row" style="margin-top:8px">
+    {% for t, label in ai_tasks.items() %}<form method="post" action="/settings/ai/test"><input type="hidden" name="task" value="{{ t }}">
+      <button>Test {{ ai.models[t] }}</button></form>{% endfor %}
+    <span class="small">Sends a tiny prompt. The first call can take a minute while a model loads.</span>
+  </div>
+  {% else %}
+  <p>{{ ai.label }}{% if ai.detail %} ({{ ai.detail }}){% endif %}.</p>
+  {% if ai.ready %}<form method="post" action="/settings/ai/test"><button>Test the AI</button></form>{% endif %}
+  {% endif %}
+</div>
+
 <div class="card" id="gmail">
   <h2>Gmail (read-only)</h2>
   <p>Status: {% if gmail_ok %}<span class="pill ok">connected</span>{% else %}<span class="pill bad">not connected</span>
     {% endif %} <a href="/gmail">{{ 'Reconnect' if gmail_ok else 'Connect Gmail…' }}</a></p>
   <form method="post" action="/settings/gmail">
     <label class="inline"><input type="checkbox" name="enabled" value="1" {{ 'checked' if gm.enabled }}> Read job alerts and employer replies</label>
-    <label class="inline"><input type="checkbox" name="use_claude" value="1" {{ 'checked' if gm.useClaude }} {{ '' if claude_key else 'disabled' }}> Sort replies with Claude{{ '' if claude_key else ' (set ANTHROPIC_API_KEY)' }}</label>
+    <label class="inline"><input type="checkbox" name="use_ai" value="1" {{ 'checked' if (gm.useAI or gm.useClaude) }} {{ '' if ai.ready else 'disabled' }}>
+      Sort replies with AI ({{ ai.label }}; change it under AI models)</label>
     <div class="grid">
       <label>LinkedIn alert senders<textarea name="linkedin_senders">{{ gm.alertSenders.linkedin|join('\n') }}</textarea></label>
       <label>Indeed alert senders<textarea name="indeed_senders">{{ gm.alertSenders.indeed|join('\n') }}</textarea></label>

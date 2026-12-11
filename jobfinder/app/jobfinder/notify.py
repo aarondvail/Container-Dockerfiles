@@ -125,7 +125,7 @@ def flush_pending() -> None:
 
 HELP = ("/status - last run and open follow-ups\n/scan - run a scan now\n/followups - open follow-ups\n"
         "/jobs [n] - newest roles (default 10)\n/mute [hours] - hold notifications (default 8)\n/unmute\n"
-        "/signin linkedin|indeed|dice - sign in with the email and password from the container's environment\n"
+        "/signin linkedin|indeed|dice|himalayas - sign in with your saved email and password\n"
         "/code <site> <code> - send the code the site emailed or texted you\n/check <site> - check the sign-in\n/help")
 
 
@@ -158,7 +158,7 @@ def _signin_command(cmd: str, args: list[str]) -> str:
     from .logins import manager
 
     if not args or args[0].lower() not in SITES:
-        return "Use /signin linkedin|indeed|dice, or /code <site> <code>."
+        return "Use /signin linkedin|indeed|dice|himalayas, or /code <site> <code>."
     site = args[0].lower()
     try:
         if cmd == "/signin":

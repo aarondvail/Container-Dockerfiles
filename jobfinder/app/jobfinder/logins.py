@@ -55,12 +55,52 @@ def login_rows() -> dict[str, dict]:
 
 
 def credentials(site: str) -> tuple[str | None, str | None]:
-    """<SITE>_EMAIL / <SITE>_PASSWORD from the environment. They belong to the ADMIN_USER account only;
-    other accounts type their email and password at sign-in (passwords are never stored)."""
-    if not users.is_env_owner():
-        return None, None
-    p = site.upper()
-    return os.environ.get(f"{p}_EMAIL"), os.environ.get(f"{p}_PASSWORD")
+    """Email and password for automatic sign-in: the account's saved ones first; for the ADMIN_USER account,
+    <SITE>_EMAIL / <SITE>_PASSWORD from the environment fill in what isn't saved."""
+    from . import vault
+
+    email = password = None
+    row = db.query_one("SELECT email, password_enc FROM site_credentials WHERE site=%s", (site,))
+    if row:
+        email = row["email"] or None
+        if row["password_enc"]:
+            try:
+                password = vault.decrypt(row["password_enc"])
+            except vault.VaultError as e:
+                log.warning("%s: %s", site, e)
+    if users.is_env_owner():
+        p = site.upper()
+        email = email or os.environ.get(f"{p}_EMAIL")
+        password = password or os.environ.get(f"{p}_PASSWORD")
+    return email, password
+
+
+def save_credentials(site: str, email: str, password: str | None = None) -> None:
+    """Saves the email, and the password when one is given (encrypted). An empty password keeps the saved one."""
+    from . import vault
+
+    email = (email or "").strip()
+    if not email:
+        raise ValueError("Enter the email (or username) you sign in with.")
+    if password:
+        enc = vault.encrypt(password)   # raises VaultError without JOBFINDER_SECRET_KEY
+        db.execute("INSERT INTO site_credentials (site, email, password_enc, updated_at) VALUES (%s,%s,%s,now()) "
+                   "ON CONFLICT (site) DO UPDATE SET email=EXCLUDED.email, password_enc=EXCLUDED.password_enc, "
+                   "updated_at=now()", (site, email, enc))
+    else:
+        db.execute("INSERT INTO site_credentials (site, email, updated_at) VALUES (%s,%s,now()) "
+                   "ON CONFLICT (site) DO UPDATE SET email=EXCLUDED.email, updated_at=now()", (site, email))
+
+
+def forget_credentials(site: str) -> None:
+    db.execute("DELETE FROM site_credentials WHERE site=%s", (site,))
+    db.execute("UPDATE site_logins SET mode='session' WHERE site=%s", (site,))
+
+
+def saved_credentials() -> dict[str, dict]:
+    """What's saved per site, without passwords: {site: {email, has_password, updated_at}}."""
+    return {r["site"]: {"email": r["email"], "has_password": bool(r["password_enc"]), "updated_at": r["updated_at"]}
+            for r in db.query("SELECT site, email, password_enc <> '' AS password_enc, updated_at FROM site_credentials")}
 
 
 # ---- form steps shared by the API and the scanner -----------------------------------------------------
@@ -373,7 +413,7 @@ class LoginManager:
         env_email, env_pw = credentials(site)
         email, password = email or env_email, password or env_pw
         if not email:
-            raise ValueError(f"Send an email address, or set {site.upper()}_EMAIL.")
+            raise ValueError("Send an email address, or save one for this site under Settings -> Site sign-ins.")
         return self.call(self._start, site, email, password)
 
     def code(self, site: str, code: str) -> dict:

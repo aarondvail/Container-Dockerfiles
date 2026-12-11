@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
+{% if running %}<meta http-equiv="refresh" content="6">{% endif %}
+{% if msg %}<div class="notice {{ 'bad' if msg.startswith(('No AI', 'Fill in', 'Paste')) else '' }}">{{ msg }}</div>{% endif %}
 <div class="card">
   <h2>{{ job.title }}</h2>
   <div class="small">{{ job.company }} · {{ job.location|join(', ') }}{% if job.remote %} · remote{% endif %} · {{ job.employment_type }}
@@ -17,5 +19,96 @@
   </form>
   <h3>Description{% if job.partial %} <span class="pill">snippet only</span>{% endif %}</h3>
   <div class="desc">{{ job.description or 'No description saved. Open the posting.' }}</div>
+</div>
+
+{% set t_res, t_cov, t_kit = tasks.resume, tasks.cover, tasks.kit %}
+<div class="card" id="docs">
+  <h2>Tailored résumé</h2>
+  {% if job.partial %}<p class="small">Only a snippet of this posting is saved, so tailoring has little to go on. Paste the full description into Notes first if you can, or open the posting.</p>{% endif %}
+  {% if t_res and t_res.state == 'running' %}<div class="notice">Writing the résumé with {{ ai.writing_label }}… this page refreshes on its own. A local model can take a few minutes.</div>
+  {% elif t_res and t_res.state == 'error' %}<div class="notice bad">Tailoring failed: {{ t_res.error }}</div>{% endif %}
+  {% if not has_profile %}<p>Fill in your <a href="/profile">Profile</a> first: every tailored résumé starts from it.</p>{% endif %}
+  <div class="row">
+    <form method="post" action="/jobs/{{ job.id }}/resume/tailor"><button class="primary" {{ '' if ai.ready and has_profile and not (t_res and t_res.state == 'running') else 'disabled' }}>{{ 'Tailor again' if res else 'Tailor my résumé' }} with AI</button></form>
+    <form method="post" action="/jobs/{{ job.id }}/resume/base"><button {{ '' if has_profile else 'disabled' }}>{{ 'Reset to' if res else 'Start from' }} my base résumé</button></form>
+    {% if res %}
+      <a class="btn" href="/jobs/{{ job.id }}/resume.docx">Download .docx</a><a class="btn" href="/jobs/{{ job.id }}/resume.txt">.txt</a>
+      <form method="post" action="/jobs/{{ job.id }}/resume/delete" onsubmit="return confirm('Delete the tailored résumé and cover letter for this job?')"><button class="link">Delete</button></form>
+    {% endif %}
+  </div>
+  {% if not ai.ready %}<p class="small">AI isn't set up ({{ ai.detail }}). You can still start from your base résumé and edit it here.</p>{% endif %}
+  {% if res %}{% set r = res.resume %}
+  <p class="small">{{ {'ai': 'Written by AI', 'base': 'From your base résumé', 'import': 'Imported', 'edited': 'Edited'}.get(res.source, res.source) }} · updated {{ res.updated_at.strftime('%b %d %H:%M') }} UTC</p>
+  {% if r.matched or r.gaps %}<div class="grid" style="margin-bottom:10px">
+    {% if r.matched %}<div><b class="small">Addresses</b><div>{% for m in r.matched %}<span class="pill ok">{{ m }}</span> {% endfor %}</div></div>{% endif %}
+    {% if r.gaps %}<div><b class="small">Not supported by your profile</b><div>{% for g in r.gaps %}<span class="pill warn">{{ g }}</span> {% endfor %}</div></div>{% endif %}
+  </div>{% endif %}
+  {% include "_resume.html" %}
+  <details style="margin-top:12px"><summary><b>Edit this résumé</b></summary>
+    <form method="post" action="/jobs/{{ job.id }}/resume/save">
+      <div class="grid"><label>Name<input name="name" value="{{ r.name }}" style="width:100%"></label>
+        <label>Headline<input name="headline" value="{{ r.headline }}" style="width:100%"></label></div>
+      <label>Contact <span class="small">(one per line)</span><textarea name="contact" rows="3">{{ (r.contact or [])|join('\n') }}</textarea></label>
+      <label>Summary<textarea name="summary" rows="4">{{ r.summary }}</textarea></label>
+      <label>Skills <span class="small">(<code>Group: item, item</code> per line)</span><textarea name="skills" rows="5">{% for g in r.skills or [] %}{{ g.group }}: {{ (g['items'] or [])|join(', ') }}
+{% endfor %}</textarea></label>
+      {% for e in r.experience or [] %}{% set i = loop.index0 %}
+      <div class="block"><div class="grid">
+        <label>Title<input name="exp-{{ i }}-title" value="{{ e.title }}" style="width:100%"></label>
+        <label>Company<input name="exp-{{ i }}-company" value="{{ e.company }}" style="width:100%"></label>
+        <label>Location<input name="exp-{{ i }}-location" value="{{ e.location }}" style="width:100%"></label>
+        <label>Dates<input name="exp-{{ i }}-dates" value="{{ e.dates }}" style="width:100%"></label></div>
+        <label>Bullets<textarea name="exp-{{ i }}-bullets" rows="{{ [8, [3, (e.bullets or [])|length + 1]|max]|min }}">{{ (e.bullets or [])|join('\n') }}</textarea></label>
+        <label class="inline small"><input type="checkbox" name="exp-{{ i }}-remove" value="1"> Remove this role</label></div>
+      {% endfor %}
+      <label>Earlier roles sentence<textarea name="earlier" rows="2">{{ r.earlier }}</textarea></label>
+      <label>Projects <span class="small">(<code>Name: description</code> per line)</span><textarea name="projects" rows="3">{% for x in r.projects or [] %}{{ x.name }}: {{ x.description }}
+{% endfor %}</textarea></label>
+      <label>Certifications <span class="small">(one per line)</span><textarea name="certifications" rows="3">{{ (r.certifications or [])|join('\n') }}</textarea></label>
+      <label>Education<input name="education" value="{{ r.education }}" style="width:100%"></label>
+      <button class="primary">Save résumé</button>
+    </form>
+  </details>
+  {% endif %}
+</div>
+
+<div class="card" id="cover">
+  <h2>Cover letter</h2>
+  {% if t_cov and t_cov.state == 'running' %}<div class="notice">Writing the cover letter with {{ ai.writing_label }}… this page refreshes on its own.</div>
+  {% elif t_cov and t_cov.state == 'error' %}<div class="notice bad">The cover letter failed: {{ t_cov.error }}</div>{% endif %}
+  <div class="row">
+    <form method="post" action="/jobs/{{ job.id }}/cover/draft"><button class="primary" {{ '' if ai.ready and has_profile and not (t_cov and t_cov.state == 'running') else 'disabled' }}>{{ 'Write again' if res and res.cover_letter else 'Write a cover letter' }} with AI</button></form>
+    {% if res and res.cover_letter %}<a class="btn" href="/jobs/{{ job.id }}/cover.docx">Download .docx</a><a class="btn" href="/jobs/{{ job.id }}/cover.txt">.txt</a>{% endif %}
+  </div>
+  <p class="small">It's written from the tailored résumé above (or your base résumé if there isn't one).</p>
+  <form method="post" action="/jobs/{{ job.id }}/cover/save">
+    <textarea name="letter" rows="14" placeholder="Write or paste a cover letter, or have AI draft one.">{{ res.cover_letter if res else '' }}</textarea>
+    <button>Save cover letter</button>
+  </form>
+</div>
+
+<div class="card" id="kit">
+  <h2>Application questions</h2>
+  {% if t_kit and t_kit.state == 'running' %}<div class="notice">Drafting answers with {{ ai.writing_label }}… this page refreshes on its own.</div>
+  {% elif t_kit and t_kit.state == 'error' %}<div class="notice bad">Drafting failed: {{ t_kit.error }}</div>{% endif %}
+  <form method="post" action="/jobs/{{ job.id }}/kit/draft">
+    <label>Paste the application's questions <span class="small">(one per line)</span>
+      <textarea name="questions" rows="5" placeholder="Why do you want to work here?&#10;Describe a time you automated a deployment pipeline.">{{ kit.questions if kit else '' }}</textarea></label>
+    <button class="primary" {{ '' if ai.ready and not (t_kit and t_kit.state == 'running') else 'disabled' }}>Draft answers with AI</button>
+    <span class="small">Uses your profile, standard answers and the tailored résumé. Anything it can't know is marked <code>[Fill in: …]</code>.</span>
+  </form>
+  {% if kit and kit.qa %}
+  <form method="post" action="/jobs/{{ job.id }}/kit/save" style="margin-top:12px">
+    <input type="hidden" name="questions" value="{{ kit.questions }}">
+    {% for x in kit.qa %}{% set i = loop.index0 %}
+    <div class="block">
+      <input type="hidden" name="qa-{{ i }}-q" value="{{ x.q }}"><b>{{ x.q }}</b>
+      <textarea name="qa-{{ i }}-a" rows="{{ [8, [2, (x.a|length // 90) + 1]|max]|min }}">{{ x.a }}</textarea>
+      <button name="keep" formaction="/jobs/{{ job.id }}/kit/keep-{{ i }}" class="link">Save to my standard answers</button>
+    </div>
+    {% endfor %}
+    <button class="primary">Save answers</button>
+  </form>
+  {% endif %}
 </div>
 {% endblock %}

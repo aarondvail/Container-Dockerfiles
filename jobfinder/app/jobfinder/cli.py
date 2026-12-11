@@ -13,6 +13,8 @@
   users                  list accounts
   adduser <name> [--admin]   create an account (asks for the password)
   passwd <name>          set an account's password (signs out its sessions)
+  unlock [name]          clear failed-login lockouts (all accounts, or one)
+  import <file|->        import the JSON exported from the Claude-hosted Job Finder page into an account
 
   Commands that work on one account's data (scan, signin, cookies, check-login, gmail-auth, telegram-*)
   take --user <name>; without it they use ADMIN_USER.
@@ -158,6 +160,10 @@ def main(argv: list[str]) -> int:
     if cmd == "init-db":
         print("Database ready.")
         return 0
+    if cmd == "unlock":
+        n = users.clear_failures(args[0] if args else None)
+        print(f"Cleared {n} failed login attempt(s).")
+        return 0
     if cmd in ("users", "adduser", "passwd"):
         return account_command(cmd, args)
     user = users.get_user(who) if who else users.default_user()
@@ -202,6 +208,17 @@ def account_command(cmd: str, args: list[str]) -> int:
 
 
 def user_command(cmd: str, args: list[str]) -> int:
+    if cmd == "import" and args:
+        from . import importer
+
+        text = sys.stdin.read() if args[0] == "-" else open(args[0], encoding="utf-8").read()
+        try:
+            result = importer.run(importer.load(text))
+        except ValueError as e:
+            print(e)
+            return 1
+        print(f"Into {users.current.get()['username']}: {importer.summary(result)}")
+        return 0
     if cmd == "scan":
         from .scanner import run_scan
 

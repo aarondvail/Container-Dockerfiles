@@ -99,7 +99,15 @@ CREATE TABLE IF NOT EXISTS site_logins (
     last_ok_at      TIMESTAMPTZ,
     last_checked_at TIMESTAMPTZ
 );
-INSERT INTO site_logins (site) VALUES ('linkedin'), ('indeed'), ('dice') ON CONFLICT DO NOTHING;
+INSERT INTO site_logins (site) VALUES ('linkedin'), ('indeed'), ('dice'), ('himalayas') ON CONFLICT DO NOTHING;
+
+-- Email and password a user saved for a job site. The password is encrypted with JOBFINDER_SECRET_KEY.
+CREATE TABLE IF NOT EXISTS site_credentials (
+    site         TEXT PRIMARY KEY,              -- linkedin | indeed | dice | himalayas
+    email        TEXT NOT NULL,
+    password_enc TEXT NOT NULL DEFAULT '',
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS settings (
     key        TEXT PRIMARY KEY,
@@ -134,3 +142,30 @@ CREATE TABLE IF NOT EXISTS notifications (
     error      TEXT
 );
 CREATE INDEX IF NOT EXISTS notifications_status_idx ON notifications (status);
+
+-- Your base résumé and standard application answers (one row), the base for tailored résumés.
+CREATE TABLE IF NOT EXISTS profile (
+    id         INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    data       JSONB NOT NULL DEFAULT '{}',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- A résumé tailored to one job, and its cover letter.
+CREATE TABLE IF NOT EXISTS resumes (
+    job_id       TEXT PRIMARY KEY,
+    resume       JSONB NOT NULL,
+    cover_letter TEXT NOT NULL DEFAULT '',
+    job_title    TEXT NOT NULL DEFAULT '',
+    company      TEXT NOT NULL DEFAULT '',
+    source       TEXT NOT NULL DEFAULT 'ai',   -- ai | base | import | edited
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Application questions for one job and the drafted answers.
+CREATE TABLE IF NOT EXISTS kits (
+    job_id     TEXT PRIMARY KEY,
+    questions  TEXT NOT NULL DEFAULT '',
+    qa         JSONB NOT NULL DEFAULT '[]',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

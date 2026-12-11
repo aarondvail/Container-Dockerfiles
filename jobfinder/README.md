@@ -36,6 +36,21 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
   other's commands).
 - Behind https (e.g. SWAG), set `COOKIE_SECURE=1` so the login cookie is https-only.
 
+## AI, saved passwords and importing
+
+- **AI (Ollama):** set `OLLAMA_URL` and `OLLAMA_MODEL` in JobFinder.env, redeploy, then Settings -> Gmail ->
+  "Sort replies with AI" and **Test the AI**. Without it, replies are sorted by keyword rules.
+- **Saved job-site logins:** Settings -> Site sign-ins -> "Saved login" (LinkedIn, Indeed, Dice, Himalayas). Passwords
+  are encrypted with `JOBFINDER_SECRET_KEY` (the script adds one to JobFinder.env on first run; keep it) and are only
+  used for that account's automatic re-sign-in. Choose "Also sign in again with my password" to use them.
+- **Profile, tailored résumés, cover letters, application answers:** fill in **Profile** (your base résumé and
+  standard answers). On any job page: "Tailor my résumé with AI", "Write a cover letter with AI", and "Draft answers"
+  for pasted application questions. Everything can be edited and downloaded as Word or text, and each save also writes
+  a Word copy under `documents/` in the account's data folder (`/opt/port/JobFinder/data/...` on the host).
+  Bigger local models write noticeably better résumés; 14B+ is a good start.
+- **Import from the Claude-hosted page:** there, Settings -> Export everything (.json); here, Account -> Import, or
+  `./JobFinder.sh import job-finder-export.json [user]`. Safe to repeat.
+
 In Settings:
 
 1. **What to search for:** phrases, sources (Dice included), exclusions.

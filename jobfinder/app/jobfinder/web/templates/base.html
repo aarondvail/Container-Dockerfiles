@@ -26,6 +26,11 @@
   .notice { padding:8px 12px; border-radius:8px; background:var(--card); border:1px solid var(--ok); margin-bottom:14px } .notice.bad { border-color:var(--bad) }
   .overdue { color:var(--bad); font-weight:600 } code { font-size:12px; background:var(--bg); padding:1px 4px; border-radius:4px }
   .desc { white-space:pre-wrap; max-height:none }
+  .block { border:1px solid var(--line); border-radius:8px; padding:10px; margin:8px 0 }
+  .paper { background:#fff; color:#1b2420; border:1px solid var(--line); border-radius:8px; padding:26px 30px; max-width:820px; font:13px/1.45 Calibri, system-ui, sans-serif }
+  .paper h1 { font-size:22px; margin:0 } .paper h4 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; border-bottom:1px solid #b9d3c7; color:#1d6b4b; margin:14px 0 6px; padding-bottom:2px }
+  .paper .contact { color:#56675f } .paper .headline { font-weight:700; margin-top:4px } .paper .role { display:flex; justify-content:space-between; font-weight:700; margin-top:8px }
+  .paper ul { margin:4px 0 4px 18px; padding:0 } .paper .sub { color:#56675f; font-style:italic }
 </style>
 </head>
 <body>
@@ -35,6 +40,7 @@
   <a href="/followups" class="{{ 'on' if request.url.path.startswith('/followups') }}">Follow-ups{% if open_followups %} ({{ open_followups }}){% endif %}</a>
   <a href="/apps" class="{{ 'on' if request.url.path.startswith('/apps') }}">Applications</a>
   <a href="/runs" class="{{ 'on' if request.url.path.startswith('/runs') }}">Runs</a>
+  <a href="/profile" class="{{ 'on' if request.url.path.startswith('/profile') }}">Profile</a>
   <a href="/settings" class="{{ 'on' if request.url.path.startswith('/settings') }}">Settings</a>
   <a href="/account" class="{{ 'on' if request.url.path.startswith('/account') }}">Account</a>
   {% if user and user.is_admin %}<a href="/admin/users" class="{{ 'on' if request.url.path.startswith('/admin') }}">Users</a>{% endif %}
