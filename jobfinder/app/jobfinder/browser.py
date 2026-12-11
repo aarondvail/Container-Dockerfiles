@@ -72,6 +72,33 @@ def challenge_on(page) -> str | None:
     return None
 
 
+KEEP_SESSION_DAYS = 30
+
+
+def keep_session_cookies(context, days: int = KEEP_SESSION_DAYS) -> int:
+    """Gives "session" cookies (no expiry date) an expiry before the browser closes.
+
+    A normal browser keeps those while it stays open; Job Finder's browser closes after every scan and sign-in, and
+    Chromium deletes session cookies when it closes. Sites like Indeed and Dice keep part of your sign-in in them,
+    so without this every scan found you signed out. Returns how many were kept."""
+    import time
+
+    try:
+        cookies = context.cookies()
+    except Exception:
+        return 0
+    keep = [{**{k: c[k] for k in ("name", "value", "domain", "path", "httpOnly", "secure", "sameSite") if k in c},
+             "expires": int(time.time()) + days * 86400}
+            for c in cookies if c.get("expires", -1) in (-1, None) or c.get("expires", 0) < 0]
+    if keep:
+        try:
+            context.add_cookies(keep)
+        except Exception as e:
+            log.info("couldn't keep session cookies: %s", e)
+            return 0
+    return len(keep)
+
+
 class LoginInProgress(Exception):
     pass
 
@@ -112,6 +139,7 @@ class Browsers:
 
     def __exit__(self, *exc):
         for ctx in list(self._contexts.values()):
+            keep_session_cookies(ctx)      # or the sign-in is gone next time
             with contextlib.suppress(Exception):
                 ctx.close()
         if self._browser:

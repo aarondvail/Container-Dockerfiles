@@ -97,7 +97,7 @@ def test_cookie_import(fake_site):
     assert parse_cookies("li_at=abc; JSESSIONID=x", "linkedin")[0]["name"] == "li_at"
     txt = f"#HttpOnly_{host}\tFALSE\t/\tTRUE\t0\tli_at\tzzz\n"
     c = parse_cookies(txt, "linkedin")[0]
-    assert c["httpOnly"] and c["value"] == "zzz" and c["expires"] == -1
+    assert c["httpOnly"] and c["value"] == "zzz" and c["expires"] > 0      # kept when the browser closes
 
 
 def test_parse_real_domains():

@@ -28,7 +28,7 @@ import threading
 import time
 
 from . import clock, db, users
-from .browser import SITES, profiles, Browsers, LoginInProgress, challenge_on, is_signed_in, profile_lock
+from .browser import SITES, profiles, Browsers, LoginInProgress, challenge_on, is_signed_in, keep_session_cookies, profile_lock
 from .rules import now
 from .sources.base import UA, log
 
@@ -189,6 +189,13 @@ def enter_code(page, ctx, site: str, code: str) -> tuple[str, str]:
 
 
 # ---- cookie import ------------------------------------------------------------------------------------
+def _keep_until() -> int:
+    """Expiry for imported session cookies, so they survive Job Finder's browser closing (see keep_session_cookies)."""
+    from .browser import KEEP_SESSION_DAYS
+
+    return int(time.time()) + KEEP_SESSION_DAYS * 86400
+
+
 def parse_cookies(text: str, site: str) -> list[dict]:
     """Accepts Cookie-Editor/EditThisCookie JSON, Netscape cookies.txt, or a 'name=value; ...' header."""
     import urllib.parse
@@ -204,7 +211,7 @@ def parse_cookies(text: str, site: str) -> list[dict]:
             same = {"no_restriction": "None", "none": "None", "strict": "Strict"}.get(same, "Lax")
             exp = c.get("expirationDate", c.get("expires"))
             out.append({"name": c["name"], "value": c["value"], "domain": c.get("domain") or domain,
-                        "path": c.get("path") or "/", "expires": int(exp) if exp and float(exp) > 0 else -1,
+                        "path": c.get("path") or "/", "expires": int(exp) if exp and float(exp) > 0 else _keep_until(),
                         "httpOnly": bool(c.get("httpOnly")), "secure": bool(c.get("secure", False)), "sameSite": same})
     elif "\t" in text:
         for line in text.splitlines():
@@ -217,13 +224,13 @@ def parse_cookies(text: str, site: str) -> list[dict]:
                 continue
             dom, _, path, secure, exp, name, value = parts[:7]
             out.append({"name": name, "value": value.strip(), "domain": dom, "path": path or "/",
-                        "expires": int(exp) if exp.isdigit() and int(exp) > 0 else -1, "httpOnly": http_only,
+                        "expires": int(exp) if exp.isdigit() and int(exp) > 0 else _keep_until(), "httpOnly": http_only,
                         "secure": secure.upper() == "TRUE", "sameSite": "Lax"})
     else:
         for pair in text.removeprefix("Cookie:").split(";"):
             if "=" in pair:
                 name, value = pair.strip().split("=", 1)
-                out.append({"name": name, "value": value, "domain": domain, "path": "/", "expires": -1,
+                out.append({"name": name, "value": value, "domain": domain, "path": "/", "expires": _keep_until(),
                             "httpOnly": False, "secure": True, "sameSite": "Lax"})
     site_host = domain.lstrip(".")
     out = [c for c in out if c["domain"].lstrip(".").endswith(site_host)]
@@ -305,6 +312,7 @@ class LoginManager:
         if not s:
             return
         try:
+            keep_session_cookies(s["ctx"])
             s["ctx"].close()
         finally:
             s["lock"].__exit__(None, None, None)

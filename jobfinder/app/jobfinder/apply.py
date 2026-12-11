@@ -427,6 +427,10 @@ class ApplyManager:
         s = self._sessions.pop(users.schema(), None)
         if not s:
             return
+        if s.get("lock") and s.get("ctx"):
+            from .browser import keep_session_cookies
+
+            keep_session_cookies(s["ctx"])
         for obj in (s.get("ctx"), s.get("browser")):
             try:
                 obj and obj.close()
