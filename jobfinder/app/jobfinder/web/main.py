@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import ai, db, documents, gmail, notify, pay, users, vault
+from .. import ai, clock, db, documents, gmail, notify, pay, users, vault
 from ..browser import SITES
 from ..logins import credentials, forget_credentials, manager, save_credentials, saved_credentials
 from ..rules import slug
@@ -23,8 +23,10 @@ from ..worker import request_scan
 
 HERE = pathlib.Path(__file__).parent
 templates = Jinja2Templates(directory=str(HERE / "templates"))
+templates.env.filters["when"] = clock.fmt          # {{ t|when('%b %d %H:%M') }} -> "Dec 11 06:31 EST"
+templates.env.globals["clock"] = clock
 COOKIE = "jf_session"
-OPEN_PATHS = {"/healthz", "/login"}
+OPEN_PATHS = {"/healthz", "/login", "/signup"}
 
 
 async def auth(request: Request):
@@ -459,13 +461,18 @@ def save_criteria(queries: str = Form(""), exclude_words: str = Form(""), exclud
 
 
 @app.post("/settings/schedule")
-def save_schedule(cron: str = Form(...), timezone: str = Form("America/New_York"),
+def save_schedule(cron: str = Form(...), timezone: str = Form(""),
                   linkedin_detail: int = Form(40), posting_checks: int = Form(40), detail_per_site: int = Form(15),
                   spacing: float = Form(1.5)):
     from croniter import croniter
 
     if not croniter.is_valid(cron.strip()):
         raise HTTPException(400, "That schedule isn't a valid cron expression (minute hour day month weekday).")
+    if timezone.strip():
+        try:
+            clock.parse(timezone)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     db.set_setting("schedule", {"cron": cron.strip(), "timezone": timezone.strip()})
     db.update_setting("limits", linkedinDetailFetches=linkedin_detail, postingChecks=posting_checks,
                       detailFetchesPerSite=detail_per_site, linkedinSpacingSeconds=spacing)
@@ -594,8 +601,20 @@ def _safe_next(target: str) -> str:
 
 def _login_page(request: Request, msg: str = "", next_url: str = "/", status: int = 200):
     has_accounts = bool(db.global_one("SELECT 1 AS x FROM auth.users LIMIT 1"))
-    return templates.TemplateResponse(request, "signin.html", {"msg": msg, "next": next_url, "has_accounts": has_accounts},
-                                      status_code=status)
+    return templates.TemplateResponse(request, "signin.html", {"msg": msg, "next": next_url, "has_accounts": has_accounts,
+                                                               "signup": users.signups_open()}, status_code=status)
+
+
+def _secure(request: Request) -> bool:
+    return os.environ.get("COOKIE_SECURE", "").lower() in ("1", "true", "yes") or request.url.scheme == "https"
+
+
+def _signed_in(user: dict, request: Request, target: str) -> RedirectResponse:
+    secure = _secure(request)
+    resp = RedirectResponse(target, status_code=303)
+    resp.set_cookie(COOKIE, users.new_session(user["id"]), max_age=users.SESSION_DAYS * 86400,
+                    httponly=True, samesite="lax", secure=secure, path="/")
+    return resp
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -613,16 +632,47 @@ def login_submit(request: Request, username: str = Form(""), password: str = For
     user = users.authenticate(username, password, ip)
     if not user:
         return _login_page(request, "Wrong username or password.", _safe_next(next), 401)
-    secure = os.environ.get("COOKIE_SECURE", "").lower() in ("1", "true", "yes") or request.url.scheme == "https"
-    if secure and request.url.scheme != "https":
+    if _secure(request) and request.url.scheme != "https":
         # A Secure cookie sent over plain http is dropped by the browser, which looks like a login that silently fails.
         return _login_page(request, "Your password is right, but COOKIE_SECURE is on and this page is plain http, so your "
                            "browser would drop the login cookie. Open Job Finder over https, or remove COOKIE_SECURE "
                            "from JobFinder.env and redeploy.", _safe_next(next), 400)
-    resp = RedirectResponse(_safe_next(next), status_code=303)
-    resp.set_cookie(COOKIE, users.new_session(user["id"]), max_age=users.SESSION_DAYS * 86400,
-                    httponly=True, samesite="lax", secure=secure, path="/")
-    return resp
+    return _signed_in(user, request, _safe_next(next))
+
+
+def _signup_page(request: Request, msg: str = "", username: str = "", status: int = 200):
+    return templates.TemplateResponse(request, "signup.html", {"msg": msg, "username": username,
+                                                               "min_password": users.MIN_PASSWORD}, status_code=status)
+
+
+@app.get("/signup", response_class=HTMLResponse)
+def signup_form(request: Request):
+    """Only when ALLOW_SIGNUP is on in JobFinder.env. New accounts are ordinary (non-admin) accounts."""
+    if not users.signups_open():
+        raise HTTPException(404, "Sign-ups are closed. Ask the admin for an account.")
+    if users.session_user(request.cookies.get(COOKIE)):
+        return RedirectResponse("/", status_code=303)
+    return _signup_page(request)
+
+
+@app.post("/signup")
+def signup_submit(request: Request, username: str = Form(""), password: str = Form(""), confirm: str = Form("")):
+    if not users.signups_open():
+        raise HTTPException(404, "Sign-ups are closed. Ask the admin for an account.")
+    ip = _client_ip(request)
+    if users.too_many_signups(ip):
+        return _signup_page(request, "Too many new accounts from this address. Try again in an hour.", username, 429)
+    if password != confirm:
+        return _signup_page(request, "The two passwords don't match.", username, 400)
+    if _secure(request) and request.url.scheme != "https":
+        return _signup_page(request, "COOKIE_SECURE is on and this page is plain http, so your browser would drop the "
+                            "login cookie. Open Job Finder over https.", username, 400)
+    try:
+        user = users.create_user(username, password)
+    except ValueError as e:
+        return _signup_page(request, str(e), username, 400)
+    users.record_signup(ip, user["username"])
+    return _signed_in(user, request, "/profile")
 
 
 @app.post("/logout")
@@ -693,7 +743,7 @@ def admin_users(request: Request, msg: str = ""):
     env_name, _ = users.env_admin()
     for r in rows:
         r["env_admin"] = bool(env_name) and r["username"].lower() == env_name.lower()
-    return render(request, "admin_users.html", rows=rows, msg=msg)
+    return render(request, "admin_users.html", rows=rows, msg=msg, signup_open=users.signups_open())
 
 
 def _admin_done(msg: str) -> RedirectResponse:

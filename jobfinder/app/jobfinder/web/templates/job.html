@@ -48,7 +48,7 @@
   </div>
   {% if not ai.ready %}<p class="small">AI isn't set up ({{ ai.detail }}). You can still start from your base résumé and edit it here.</p>{% endif %}
   {% if res %}{% set r = res.resume %}
-  <p class="small">{{ {'ai': 'Written by AI', 'base': 'From your base résumé', 'import': 'Imported', 'edited': 'Edited'}.get(res.source, res.source) }} · updated {{ res.updated_at.strftime('%b %d %H:%M') }} UTC</p>
+  <p class="small">{{ {'ai': 'Written by AI', 'base': 'From your base résumé', 'import': 'Imported', 'edited': 'Edited'}.get(res.source, res.source) }} · updated {{ res.updated_at|when('%b %d %H:%M') }}</p>
   {% if r.matched or r.gaps %}<div class="grid" style="margin-bottom:10px">
     {% if r.matched %}<div><b class="small">Addresses</b><div>{% for m in r.matched %}<span class="pill ok">{{ m }}</span> {% endfor %}</div></div>{% endif %}
     {% if r.gaps %}<div><b class="small">Not supported by your profile</b><div>{% for g in r.gaps %}<span class="pill warn">{{ g }}</span> {% endfor %}</div></div>{% endif %}

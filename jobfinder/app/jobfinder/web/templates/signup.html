@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create an account · Vail Job Finder</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icon-32.png">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<style>
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#1d2430; --muted:#667085; --line:#e1e6ef; --accent:#1f56c9; --gold:#f5b800; --bad:#b42318;
+          --wash:radial-gradient(1200px 600px at 50% -10%, #dce8ff 0%, #f3f6fb 60%); }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0e1219; --card:#171c25; --ink:#e6e9ef; --muted:#98a2b3; --line:#283041; --accent:#7aa2ff; --gold:#ffc83d; --bad:#f97066;
+          --wash:radial-gradient(1200px 600px at 50% -10%, #1b2a4a 0%, #0e1219 60%); } }
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px 0;
+         font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--wash); background-color:var(--bg); color:var(--ink) }
+  .logo { width:min(320px, 75vw); height:auto; display:block; margin:0 auto -36px; position:relative; z-index:1; filter:drop-shadow(0 8px 18px rgba(16,24,40,.18)) }
+  .card { width:min(380px, 92vw); background:var(--card); border:1px solid var(--line); border-top:4px solid var(--gold); border-radius:14px;
+          padding:52px 26px 26px; box-shadow:0 10px 30px rgba(16,24,40,.10) }
+  h1 { font-size:20px; margin:0 0 4px; text-align:center } p.sub { color:var(--muted); margin:0 0 18px; text-align:center }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px }
+  input { width:100%; font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px 10px }
+  input:focus { outline:2px solid var(--accent); outline-offset:1px }
+  button { width:100%; margin-top:18px; font:inherit; font-weight:600; cursor:pointer; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:8px; padding:10px }
+  button:hover { filter:brightness(1.08) }
+  @media (prefers-color-scheme: dark) { button { color:#0b1020 } }
+  .msg { padding:8px 10px; border-radius:6px; border:1px solid var(--bad); color:var(--bad); margin-bottom:10px }
+  code { font-size:12px; background:var(--bg); padding:1px 4px; border-radius:4px }
+  .alt { text-align:center; margin:16px 0 0; color:var(--muted) } .alt a { color:var(--accent); font-weight:600; text-decoration:none }
+  .alt a:hover { text-decoration:underline }
+</style>
+</head>
+<body>
+<img class="logo" src="/static/logo.png" alt="Vail Job Finder" width="640" height="681">
+<main class="card">
+  <h1>Create your account</h1>
+  <p class="sub">Your jobs, résumés and sign-ins stay private to you.</p>
+  {% if msg %}<div class="msg" role="alert">{{ msg }}</div>{% endif %}
+  <form method="post" action="/signup">
+    <label for="username">Username</label>
+    <input id="username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none"
+           pattern="[A-Za-z0-9][A-Za-z0-9._@\-]{1,63}" title="2-64 letters, digits, dots, dashes, underscores or @" required autofocus>
+    <label for="password">Password <span style="font-weight:400">(at least {{ min_password }} characters)</span></label>
+    <input id="password" name="password" type="password" autocomplete="new-password" minlength="{{ min_password }}" required>
+    <label for="confirm">Password again</label>
+    <input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="{{ min_password }}" required>
+    <button type="submit">Create account</button>
+  </form>
+  <p class="alt">Already have an account? <a href="/login">Log in</a></p>
+</main>
+</body>
+</html>

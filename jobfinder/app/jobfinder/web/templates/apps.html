@@ -10,7 +10,7 @@
     {% for a in rows %}
     <tr>
       <td>{% if a.url %}<a href="{{ a.url }}" target="_blank" rel="noopener">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}<br><span class="small">{{ a.company }}</span></td>
-      <td class="small">{{ a.applied_at.strftime('%b %d') }}</td>
+      <td class="small">{{ a.applied_at|when('%b %d', False) }}</td>
       <td colspan="2">
         <form method="post" action="/apps/{{ a.id }}" class="row">
           <select name="stage">{% for s in ['applied','screen','interview','offer','rejected','withdrawn'] %}<option {{ 'selected' if a.stage == s }}>{{ s }}</option>{% endfor %}</select>

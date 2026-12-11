@@ -52,7 +52,7 @@
   {% if user and user.is_admin %}<a href="/admin/users" class="{{ 'on' if request.url.path.startswith('/admin') }}">Users</a>{% endif %}
   </nav>
   <span class="spacer"></span>
-  {% if last_run %}<span class="meta">Last scan {{ last_run.started_at.strftime('%b %d %H:%M') }} UTC · {{ last_run.new_jobs }} new{% if last_run.finished_at is none %} · running…{% endif %}</span>{% endif %}
+  {% if last_run %}<span class="meta">Last scan {{ last_run.started_at|when('%b %d %H:%M') }} · {{ last_run.new_jobs }} new{% if last_run.finished_at is none %} · running…{% endif %}</span>{% endif %}
   <form method="post" action="/run"><button class="primary">Scan now</button></form>
   {% if user %}<span class="meta">{{ user.username }}</span>
   <form method="post" action="/logout"><button>Log out</button></form>{% endif %}

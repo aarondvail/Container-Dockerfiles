@@ -3,17 +3,70 @@
 <div class="card">
   <h2>Connect Gmail (read-only)</h2>
   {% if msg %}<div class="notice {{ '' if 'connected' in msg or 'saved' in msg else 'bad' }}">{{ msg }}</div>{% endif %}
-  <p>Status: {% if connected %}<span class="pill ok">connected</span>{% else %}<span class="pill bad">not connected</span>{% endif %}</p>
-  <h3>1. OAuth client {% if has_client %}<span class="pill ok">saved</span>{% endif %}</h3>
-  <p class="small">Google Cloud Console → a project with the Gmail API enabled → OAuth consent screen (add yourself as a test user) →
-    Credentials → Create credentials → OAuth client ID → <b>Desktop app</b> → Download JSON. Paste the file's contents here.</p>
-  <form method="post" action="/gmail/client"><textarea name="client_json" placeholder='{"installed": {...}}' required></textarea><button>Save client</button></form>
+  <p>Status: {% if connected %}<span class="pill ok">connected</span>{% else %}<span class="pill bad">not connected</span>{% endif %}
+    {% if has_client %} · key <span class="pill ok">saved</span>{% endif %}</p>
+  <p class="small">Job Finder reads your job alerts and replies from employers. It asks Google for <b>read-only</b> access, so it can't
+    send, delete, label or archive anything. Connecting takes two parts: make a key in Google Cloud (once, about 10 minutes),
+    then use it here. Do it signed in as the Gmail account you want Job Finder to read.</p>
+</div>
+
+<div class="card">
+  <h2>Part 1 · Make the key in Google Cloud <span class="small">(one time)</span></h2>
+  {% if has_client %}<p class="small">You already saved a key. Skip to Part 2 unless you want to replace it.</p>{% endif %}
+  <details {{ '' if has_client else 'open' }}><summary><b>Show the steps</b></summary>
+  <ol>
+    <li><b>Create a project.</b> Go to <a href="https://console.cloud.google.com" target="_blank" rel="noopener">console.cloud.google.com</a>.
+      At the top, open the project picker → <b>New project</b> → name it <code>Job Finder</code> → <b>Create</b>. Make sure it's selected afterwards.</li>
+    <li><b>Turn on the Gmail API.</b> In the search bar type <b>Gmail API</b>, open it, click <b>Enable</b>.</li>
+    <li><b>Set up the consent screen.</b> Search for <b>OAuth consent screen</b> (newer consoles call it <b>Google Auth Platform</b>) → <b>Get started</b>:
+      <ul>
+        <li>App name <code>Job Finder</code>, support email: your address.</li>
+        <li><b>Audience: Internal</b> if you're on your own company domain (Google Workspace). Only people in your organization can use it,
+          Google doesn't need to review it, and the connection doesn't expire.</li>
+        <li>On a plain @gmail.com address, Internal isn't offered: choose <b>External</b>, then under <b>Audience → Test users</b> add your own email.</li>
+      </ul></li>
+    <li><b>Create the key.</b> Go to <b>Clients</b> (or <b>Credentials → Create credentials → OAuth client ID</b>):
+      Application type <b>Desktop app</b> (not "Web application") → name <code>Job Finder</code> → <b>Create</b> → <b>Download JSON</b>.
+      You now have a file named like <code>client_secret_1234….json</code>.</li>
+  </ol>
+  </details>
+</div>
+
+<div class="card">
+  <h2>Part 2 · Connect it here</h2>
+  <h3>Step 1 · Paste the key {% if has_client %}<span class="pill ok">saved</span>{% endif %}</h3>
+  <p class="small">Open the downloaded JSON file in Notepad (or any text editor), select everything (Ctrl+A), copy it and paste it below.
+    Other accounts here can reuse the same file.</p>
+  <form method="post" action="/gmail/client"><textarea name="client_json" rows="4" placeholder='{"installed": {"client_id": "…", …}}' required></textarea>
+    <button {{ '' if has_client else 'class=primary' }}>{{ 'Replace key' if has_client else 'Save key' }}</button></form>
+
   {% if auth_url %}
-  <h3>2. Allow access</h3>
-  <p><a class="btn" href="{{ auth_url }}" target="_blank" rel="noopener">Open Google</a>
-    <span class="small">Allow read-only access. Your browser then lands on <code>http://localhost:8765/?…</code> and shows an error page; that's expected.</span></p>
-  <h3>3. Paste the address you landed on</h3>
-  <form method="post" action="/gmail/finish" class="row"><input name="pasted" placeholder="http://localhost:8765/?state=...&code=..." style="flex:1" required><button class="primary">Connect</button></form>
+  <h3>Step 2 · Allow read-only access</h3>
+  <p><a class="btn primary" href="{{ auth_url }}" target="_blank" rel="noopener">Open Google</a></p>
+  <p class="small">Pick your account and click <b>Allow</b>. If Google says <i>"Google hasn't verified this app"</i>, click
+    <b>Advanced → Go to Job Finder</b>: it's your own app.</p>
+
+  <h3>Step 3 · Paste the address you land on</h3>
+  <p class="small">Your browser then goes to an address starting with <code>http://localhost:8765/?state=…&amp;code=…</code> and shows
+    <i>"This site can't be reached"</i>. <b>That's expected</b>: the code Job Finder needs is in that address. Click the address bar,
+    copy the <b>whole</b> address and paste it here. Do Steps 2 and 3 within a few minutes; the code only works once.</p>
+  <form method="post" action="/gmail/finish" class="row"><input name="pasted" placeholder="http://localhost:8765/?state=...&code=..." style="flex:1" required>
+    <button class="primary">Connect</button></form>
+  {% else %}
+  <p class="small">Steps 2 and 3 appear here after you save the key.</p>
   {% endif %}
+</div>
+
+<div class="card">
+  <h2>If something goes wrong</h2>
+  <table>
+    <tr><th>What you see</th><th>What to do</th></tr>
+    <tr><td><code>redirect_uri_mismatch</code></td><td>The key was made as "Web application". Make a new one as <b>Desktop app</b> and paste it in Step 1.</td></tr>
+    <tr><td>"Access blocked" or "not a test user"</td><td>Add your email under <b>Audience → Test users</b> in Google Cloud, or set the audience to Internal.</td></tr>
+    <tr><td>It worked, then stopped about a week later</td><td>The audience is External in "Testing" mode, where Google ends the connection after 7 days.
+      Switch to Internal, or under <b>Audience</b> click <b>Publish app</b>, then connect again here.</td></tr>
+    <tr><td>"Start again" after pasting the address</td><td>Too much time passed or Job Finder restarted in between. Click <b>Open Google</b> again and redo Steps 2–3.</td></tr>
+    <tr><td>"That isn't an OAuth client file"</td><td>Paste the whole JSON file, including the first <code>{</code> and the last <code>}</code>.</td></tr>
+  </table>
 </div>
 {% endblock %}

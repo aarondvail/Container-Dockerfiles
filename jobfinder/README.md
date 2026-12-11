@@ -35,6 +35,25 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
   are never stored. Telegram: each account needs its own bot token (two accounts polling one bot would steal each
   other's commands).
 - Behind https (e.g. SWAG), set `COOKIE_SECURE=1` so the login cookie is https-only.
+- **Open sign-ups:** `ALLOW_SIGNUP=true` adds **Create an account** to the login page. Anyone who can reach the page
+  can then make an ordinary (non-admin) account, which opens on its Profile page. Each address can make at most
+  `SIGNUPS_PER_HOUR` accounts an hour (default 3). Admins can still disable or delete any account under **Users**.
+  Leave it `false` (the default) when Job Finder is reachable from the internet and you don't want strangers in.
+
+## Time zone
+
+Every time shown (pages, Telegram, the run history), Telegram quiet hours, follow-up due dates and the scan schedule
+use `TIMEZONE` from JobFinder.env. Times are still stored in UTC, so changing it never changes your data.
+
+| `TIMEZONE=` | What you get |
+|---|---|
+| *(empty)*, `ET` or `auto` | US Eastern, switching between EST and EDT automatically (the default) |
+| `EDT` | EDT (UTC-4) all year, no switch in November |
+| `EST` | EST (UTC-5) all year, no switch in March |
+| `UTC`, `America/Chicago`, `Europe/London`, … | any tz database name |
+
+An account can still give its scan schedule a different zone under **Settings → Schedule**; leave that box empty to
+follow `TIMEZONE`. Change `TIMEZONE`, then run `./JobFinder.sh` to redeploy.
 
 ## AI, saved passwords and importing
 

@@ -137,6 +137,12 @@ CREATE TABLE IF NOT EXISTS auth.login_failures (
     at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS login_failures_at_idx ON auth.login_failures (at);
+CREATE TABLE IF NOT EXISTS auth.signups (
+    id        SERIAL PRIMARY KEY,
+    username  TEXT NOT NULL,
+    ip        TEXT NOT NULL,
+    at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
 
 USER_COLS = "id, username, is_admin, disabled, schema_name, created_at, last_login_at"
@@ -271,6 +277,24 @@ def clear_failures(username: str | None = None) -> int:
     if username:
         return _db().global_exec("DELETE FROM auth.login_failures WHERE lower(username)=lower(%s)", (username,))
     return _db().global_exec("DELETE FROM auth.login_failures")
+
+
+def signups_open() -> bool:
+    """ALLOW_SIGNUP=true in JobFinder.env lets anyone who can reach the login page make an ordinary account."""
+    return os.environ.get("ALLOW_SIGNUP", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+SIGNUPS_PER_HOUR = int(os.environ.get("SIGNUPS_PER_HOUR", "3") or 3)
+
+
+def too_many_signups(ip: str) -> bool:
+    row = _db().global_one("SELECT count(*) n FROM auth.signups WHERE ip=%s AND at > now() - interval '1 hour'", (ip,))
+    return row["n"] >= SIGNUPS_PER_HOUR
+
+
+def record_signup(ip: str, username: str) -> None:
+    _db().global_exec("INSERT INTO auth.signups (username, ip) VALUES (%s,%s)", (username, ip))
+    log.info("new account %s signed up from %s", username, ip or "?")
 
 
 def too_many_failures(username: str, ip: str) -> bool:

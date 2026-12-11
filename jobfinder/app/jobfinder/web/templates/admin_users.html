@@ -5,6 +5,9 @@
   <h2>Users</h2>
   <p class="small">Each account has its own jobs, applications, follow-ups, saved searches, job board sign-ins, Gmail,
     Telegram and API keys. Scans run for every enabled account, one after another.</p>
+  <p class="small">Open sign-ups are <b>{{ 'on' if signup_open else 'off' }}</b>{% if signup_open %}: anyone who can reach
+    the login page can make an ordinary account (admins can disable or delete it here){% endif %}. Change it with
+    <code>ALLOW_SIGNUP</code> in JobFinder.env.</p>
   <table>
     <tr><th>Username</th><th>Role</th><th>Created</th><th>Last login</th><th>Status</th><th>Actions</th></tr>
     {% for r in rows %}
@@ -12,8 +15,8 @@
       <td><b>{{ r.username }}</b>{% if r.env_admin %} <span class="pill">ADMIN_USER</span>{% endif %}
         {% if r.id == user.id %} <span class="pill ok">you</span>{% endif %}</td>
       <td>{{ 'admin' if r.is_admin else 'user' }}</td>
-      <td class="small">{{ r.created_at.strftime('%Y-%m-%d') }}</td>
-      <td class="small">{{ r.last_login_at.strftime('%Y-%m-%d %H:%M') if r.last_login_at else 'never' }}</td>
+      <td class="small">{{ r.created_at|when('%Y-%m-%d', False) }}</td>
+      <td class="small">{{ r.last_login_at|when('%Y-%m-%d %H:%M') if r.last_login_at else 'never' }}</td>
       <td>{% if r.disabled %}<span class="pill bad">disabled</span>{% else %}<span class="pill ok">active</span>{% endif %}</td>
       <td>
         <details><summary class="small">Manage</summary>

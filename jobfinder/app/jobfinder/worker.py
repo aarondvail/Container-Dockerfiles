@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 
 from croniter import croniter
 
+from . import clock
+
 from . import db, notify, users
 from .rules import now
 from .scanner import run_scan
@@ -21,7 +23,7 @@ def request_scan(source: str = "web") -> None:
 
 
 def _next_run(sched: dict, after: dt.datetime) -> dt.datetime:
-    tz = ZoneInfo(sched.get("timezone") or "UTC")
+    tz = clock.schedule_zone(sched.get("timezone"))
     return croniter(sched.get("cron") or "31 7,12,18 * * *", after.astimezone(tz)).get_next(dt.datetime)
 
 

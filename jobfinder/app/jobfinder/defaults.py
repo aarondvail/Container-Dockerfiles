@@ -17,7 +17,7 @@ DEFAULT_SETTINGS = {
     },
     "schedule": {
         "cron": "31 7,12,18 * * *",   # minute hour day month weekday
-        "timezone": "America/New_York",
+        "timezone": "",                 # blank: server time zone (TIMEZONE in the env file)
     },
     "limits": {
         "linkedinDetailFetches": 40,   # job pages opened per run for descriptions and status

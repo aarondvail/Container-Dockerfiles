@@ -27,7 +27,7 @@ import re
 import threading
 import time
 
-from . import db, users
+from . import clock, db, users
 from .browser import SITES, profiles, Browsers, LoginInProgress, challenge_on, is_signed_in, profile_lock
 from .rules import now
 from .sources.base import UA, log
@@ -327,7 +327,7 @@ class LoginManager:
                 s["shot"] = b""
         if state == "signed_in":
             db.execute("UPDATE site_logins SET enabled = TRUE WHERE site=%s", (site,))
-            set_status(site, "signed in", f"signed in through the API at {now():%Y-%m-%d %H:%M} UTC")
+            set_status(site, "signed in", f"signed in through the API at {clock.fmt(now(), '%Y-%m-%d %H:%M')}")
             self._close(site)
             if s:
                 self.last[site] = {"state": state, "message": message, "shot": s["shot"]}

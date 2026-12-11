@@ -26,6 +26,8 @@
   @media (prefers-color-scheme: dark) { button { color:#0b1020 } }
   .msg { padding:8px 10px; border-radius:6px; border:1px solid var(--bad); color:var(--bad); margin-bottom:10px }
   code { font-size:12px; background:var(--bg); padding:1px 4px; border-radius:4px }
+  .alt { text-align:center; margin:16px 0 0; color:var(--muted) } .alt a { color:var(--accent); font-weight:600; text-decoration:none }
+  .alt a:hover { text-decoration:underline }
 </style>
 </head>
 <body>
@@ -46,6 +48,7 @@
     <input id="password" name="password" type="password" autocomplete="current-password" required>
     <button type="submit">Log in</button>
   </form>
+  {% if signup %}<p class="alt">New here? <a href="/signup">Create an account</a></p>{% endif %}
 </main>
 </body>
 </html>

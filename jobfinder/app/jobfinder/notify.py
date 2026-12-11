@@ -7,6 +7,8 @@ import os
 import re
 from zoneinfo import ZoneInfo
 
+from . import clock
+
 import httpx
 
 from . import db, users
@@ -52,7 +54,7 @@ def in_quiet_hours(cfg: dict, when: dt.datetime | None = None) -> bool:
     q = cfg.get("quietHours") or {}
     if not q.get("enabled"):
         return False
-    tz = ZoneInfo(db.get_setting("schedule").get("timezone") or "UTC")
+    tz = clock.schedule_zone(db.get_setting("schedule").get("timezone"))
     t = (when or now()).astimezone(tz).strftime("%H:%M")
     start, end = q.get("start", "22:00"), q.get("end", "07:00")
     return (start <= t < end) if start < end else (t >= start or t < end)
@@ -134,7 +136,7 @@ def _status_text() -> str:
     open_f = db.query_one("SELECT count(*) n, count(*) FILTER (WHERE due_at < now()) overdue FROM followups WHERE status='open' AND kind <> 'rejection'")
     if not run:
         return "No runs yet."
-    return (f"Last run {run['started_at']:%b %d %H:%M} UTC: {run['new_jobs']} new roles "
+    return (f"Last run {clock.fmt(run['started_at'])}: {run['new_jobs']} new roles "
             f"({run['from_alerts']} from alerts), {run['removed']} no longer listed.\n"
             f"Open follow-ups: {open_f['n']} ({open_f['overdue']} overdue).")
 

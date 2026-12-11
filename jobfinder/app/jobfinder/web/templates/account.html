@@ -31,8 +31,8 @@
     {% for k in keys %}
     <tr>
       <td>{{ k.name }}</td><td><code>{{ k.prefix }}…</code></td>
-      <td class="small">{{ k.created_at.strftime('%Y-%m-%d') }}</td>
-      <td class="small">{{ k.last_used_at.strftime('%Y-%m-%d %H:%M') if k.last_used_at else 'never' }}</td>
+      <td class="small">{{ k.created_at|when('%Y-%m-%d', False) }}</td>
+      <td class="small">{{ k.last_used_at|when('%Y-%m-%d %H:%M') if k.last_used_at else 'never' }}</td>
       <td>{% if k.revoked_at %}<span class="pill bad">revoked</span>{% else %}
         <form method="post" action="/account/keys/{{ k.id }}/revoke"><button class="link">Revoke</button></form>{% endif %}</td>
     </tr>

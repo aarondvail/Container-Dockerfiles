@@ -45,7 +45,7 @@
       <td><input type="number" name="max_pages" value="{{ s.max_pages }}" min="1" max="10" style="width:55px"></td>
       <td><input type="checkbox" name="enabled" value="1" {{ 'checked' if s.enabled }}></td>
       <td><input type="checkbox" name="use_login" value="1" {{ 'checked' if s.use_login }}></td>
-      <td class="small">{% if s.last_run_at %}{{ s.last_run_at.strftime('%b %d %H:%M') }} · {{ s.last_count }}{% endif %}</td>
+      <td class="small">{% if s.last_run_at %}{{ s.last_run_at|when('%b %d %H:%M') }} · {{ s.last_count }}{% endif %}</td>
       <td class="row"><button name="action" value="save">Save</button><button name="action" value="delete">Delete</button></td>
     </form></tr>
     {% endfor %}
@@ -75,7 +75,7 @@
     <tr><form method="post" action="/settings/logins/{{ l.site }}">
       <td><b>{{ l.site|capitalize }}</b><br><a href="/logins/{{ l.site }}">Sign in…</a></td>
       <td><span class="pill {{ 'ok' if l.status == 'signed in' else ('bad' if l.status in ['blocked','needs sign-in'] else '') }}">{{ l.status }}</span>
-        <div class="small">{{ l.status_detail }}{% if l.last_ok_at %}<br>last worked {{ l.last_ok_at.strftime('%b %d %H:%M') }} UTC{% endif %}</div></td>
+        <div class="small">{{ l.status_detail }}{% if l.last_ok_at %}<br>last worked {{ l.last_ok_at|when('%b %d %H:%M') }}{% endif %}</div></td>
       <td><input type="checkbox" name="enabled" value="1" {{ 'checked' if l.enabled }}></td>
       <td><select name="mode">
         <option value="session" {{ 'selected' if l.mode == 'session' }}>Session only (I sign in myself)</option>
@@ -136,7 +136,7 @@
           <option value="silent" {{ 'selected' if tg.quietHours.mode == 'silent' }}>send without sound</option></select></label>
         <h3>Bot commands</h3>
         <label class="inline"><input type="checkbox" name="commands" value="1" {{ 'checked' if tg.commandsEnabled }}> Answer /status /scan /followups /jobs /mute /unmute from these chats</label>
-        {% if tg.mutedUntil %}<p class="small">Muted until {{ tg.mutedUntil[:16] }} UTC</p>{% endif %}
+        {% if tg.mutedUntil %}<p class="small">Muted until {{ tg.mutedUntil|when('%b %d %H:%M') }}</p>{% endif %}
       </div>
     </div>
     <p class="row"><button class="primary">Save Telegram settings</button></p>
@@ -209,8 +209,10 @@
   <form method="post" action="/settings/schedule">
     <div class="row">
       <label>Scan schedule (cron: minute hour day month weekday) <input name="cron" value="{{ sched.cron }}"></label>
-      <label>Time zone <input name="timezone" value="{{ sched.timezone }}"></label>
+      <label>Time zone <input name="timezone" value="{{ '' if sched.timezone == 'America/New_York' else sched.timezone }}" placeholder="server's"></label>
     </div>
+    <p class="small">Server time: {{ clock.describe() }}, set by <code>TIMEZONE</code> in JobFinder.env. Leave the time zone box
+      empty to run the schedule on server time, or enter another (ET, EDT, EST, UTC, America/Chicago…).</p>
     <p class="small">Example: <code>31 7,12,18 * * *</code> runs at 7:31, 12:31 and 18:31; <code>0 */4 * * 1-5</code> every 4 hours on weekdays.</p>
     <div class="row">
       <label>LinkedIn job pages per scan <input type="number" name="linkedin_detail" value="{{ limits.linkedinDetailFetches }}" style="width:70px"></label>

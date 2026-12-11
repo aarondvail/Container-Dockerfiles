@@ -19,6 +19,8 @@
 #
 # Secrets for this script live outside it (chmod 600): /root/.secrets/JobFinder.env
 #   JOBFINDER_DB_PASSWORD=...      (openssl rand -hex 24) password for the jobfinder Postgres user
+#   ALLOW_SIGNUP=true              anyone who can reach the login page can make an ordinary account
+#   TIMEZONE=                      empty: Eastern, EST/EDT automatically; EDT or EST forces one all year
 #   ADMIN_USER / ADMIN_PASSWORD    the admin account, created on start (the password here always wins,
 #                                  so changing it and redeploying also resets a forgotten one)
 #   JOBFINDER_API_KEY=...          optional extra API key for ADMIN_USER (users make their own keys under Account)
@@ -186,7 +188,7 @@ docker container rm $ContainerName
 docker image pull $ImageName
 
 # --- jobfinder: web UI + API ($PORT), scheduler, Telegram bot; Chromium needs --shm-size ---
-ContainerMounts="--user $PUID:$PGID $NetArgs --shm-size=1g -e PORT -v $ContDataHome/data:/data -e DATABASE_URL -e PGPASSWORD -e JOBFINDER_API_KEY -e ADMIN_USER -e ADMIN_PASSWORD -e WEB_USER -e WEB_PASSWORD -e COOKIE_SECURE -e SESSION_DAYS -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e HIMALAYAS_EMAIL -e HIMALAYAS_PASSWORD -e JOBFINDER_SECRET_KEY -e AI_PROVIDER -e OLLAMA_URL -e OLLAMA_MODEL -e OLLAMA_MODEL_WRITING -e OLLAMA_MODEL_SORTING -e OLLAMA_API_KEY -e OLLAMA_TIMEOUT -e OLLAMA_GEN_TIMEOUT -e OLLAMA_NUM_CTX -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
+ContainerMounts="--user $PUID:$PGID $NetArgs --shm-size=1g -e PORT -v $ContDataHome/data:/data -e DATABASE_URL -e PGPASSWORD -e JOBFINDER_API_KEY -e ADMIN_USER -e ADMIN_PASSWORD -e WEB_USER -e WEB_PASSWORD -e COOKIE_SECURE -e SESSION_DAYS -e ALLOW_SIGNUP -e SIGNUPS_PER_HOUR -e TIMEZONE -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e HIMALAYAS_EMAIL -e HIMALAYAS_PASSWORD -e JOBFINDER_SECRET_KEY -e AI_PROVIDER -e OLLAMA_URL -e OLLAMA_MODEL -e OLLAMA_MODEL_WRITING -e OLLAMA_MODEL_SORTING -e OLLAMA_API_KEY -e OLLAMA_TIMEOUT -e OLLAMA_GEN_TIMEOUT -e OLLAMA_NUM_CTX -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
 echo docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 

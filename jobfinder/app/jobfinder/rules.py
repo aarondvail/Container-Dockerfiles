@@ -216,9 +216,11 @@ def age_to_datetime(age: str | None, ref: dt.datetime) -> dt.datetime:
     return ref - delta
 
 
-def business_days_due(received: dt.datetime, days: int = 2, tz: str = "America/New_York") -> dt.datetime:
-    """Two business days after receipt, at 5pm in the given zone."""
-    zone = ZoneInfo(tz)
+def business_days_due(received: dt.datetime, days: int = 2, tz: str | None = None) -> dt.datetime:
+    """Two business days after receipt, at 5pm in the given zone (default: the server's, from TIMEZONE)."""
+    from . import clock
+
+    zone = clock.parse(tz) if tz else clock.zone()
     local = received.astimezone(zone)
     d = local.date()
     added = 0

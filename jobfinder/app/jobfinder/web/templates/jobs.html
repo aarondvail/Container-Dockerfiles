@@ -35,7 +35,7 @@
         {% if j.pay_source == 'description' %}<br><span class="small" title="Read from the posting's text">from description</span>{% endif %}
         {% if f.show_below and pay_floor and j.max_salary and ((j.max_salary * 2080) if j.salary_period == 'hourly' else j.max_salary) < pay_floor %}<br><span class="pill warn">below floor</span>{% endif %}</td>
       <td class="small">{{ j.source }}{% if j.alert_name %}<br>alert: {{ j.alert_name }}{% elif j.search_name %}<br>{{ j.search_name }}{% endif %}</td>
-      <td class="small">{{ j.posted_at.strftime('%b %d') if j.posted_at else '' }}</td>
+      <td class="small">{{ j.posted_at|when('%b %d', False) if j.posted_at else '' }}</td>
       <td>
         <form method="post" action="/jobs/{{ j.id }}/status" class="row">
           <a class="btn" href="{{ j.url }}" target="_blank" rel="noopener">Open</a>
