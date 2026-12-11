@@ -42,9 +42,9 @@ fi
 DockerDataHome=/opt/port
 ContainerName=JobFinder
 ImageName=containerrepo.vail-industries.com/jobfinder:latest
-export PORT="${PORT:-8080}"                    # app's listen port inside the container
-HOST_PORT="${HOST_PORT:-8088}"                 # published port on the docker host
-HOST_IP="${HOST_IP:-127.0.0.1}"                # localhost only by default
+export PORT="${PORT:-9090}"                    # app's listen port inside the container
+HOST_PORT="${HOST_PORT:-9090}"                 # published port on the docker host
+HOST_IP="${HOST_IP:-172.16.248.11}"                # localhost only by default
 for p in "$PORT" "$HOST_PORT"; do
     case "$p" in ''|*[!0-9]*) echo "PORT and HOST_PORT must be numbers (got '$p')" >&2; exit 1 ;; esac
     if [ "$p" -lt 1 ] || [ "$p" -gt 65535 ]; then echo "Port $p is out of range (1-65535)" >&2; exit 1; fi
@@ -54,8 +54,8 @@ if [ "$HOST_IP" = "0.0.0.0" ]; then CheckUrl="http://127.0.0.1:$HOST_PORT"; else
 PUID=1000
 PGID=1000
 # --- your PostgreSQL container ---
-PgContainer=postgres                           # container name (also its host name on PgNetwork)
-PgNetwork=postgres                             # docker network your Postgres container is on, or "host" if it uses host networking
+PgContainer=Postgres                           # container name (also its host name on PgNetwork)
+PgNetwork=host                             # docker network your Postgres container is on
 PgPort=5432
 PgDb=jobfinder
 PgUser=jobfinder
@@ -152,7 +152,7 @@ SQL
     dbcheck)
         # Tests the connection from a throwaway container on PgNetwork, so it works even when JobFinder won't start.
         check_pg || exit 1
-        exec docker run --rm --network $PgNetwork -e DATABASE_URL -e PGPASSWORD $ImageName dbcheck ;;   # host mode: --network host
+        exec docker run --rm --network $PgNetwork -e DATABASE_URL -e PGPASSWORD $ImageName dbcheck ;;
     "") ;;
     *)
         echo "Unknown option $1 (createdb | dbcheck | signin <site> [user] | gmail [user] | scan [user] | users | adduser <name> | passwd <name> | logs)" >&2; exit 2 ;;
