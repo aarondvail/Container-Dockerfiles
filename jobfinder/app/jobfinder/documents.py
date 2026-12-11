@@ -265,6 +265,35 @@ def draft_cover(job_id: str) -> None:
     save_resume(job_id, cover=letter)
 
 
+# ---- defaults (Profile -> Résumé and cover letter defaults) -----------------------------------------------------
+def doc_defaults(p: dict | None = None) -> dict:
+    """resume: 'ai' (tailor it to the posting) or 'base' (a copy of your base résumé);
+    cover: 'ai' (write one) or 'none'; redo: make new ones even when this job already has them."""
+    d = ((p if p is not None else get_profile()).get("docDefaults")) or {}
+    return {"resume": "base" if d.get("resume") == "base" else "ai",
+            "cover": "none" if d.get("cover") == "none" else "ai",
+            "redo": bool(d.get("redo"))}
+
+
+def package(job_id: str) -> None:
+    """The résumé (and cover letter) for one job the way your defaults say. Used by the Jobs list and Auto apply."""
+    from . import ai
+
+    d = doc_defaults()
+    have = get_resume(job_id)
+    if not has_profile():
+        raise ValueError("Fill in your profile first: résumés start from it.")
+    ai_ready = ai.describe()["ready"]
+    if not have or d["redo"]:
+        if d["resume"] == "ai" and ai_ready:
+            tailor(job_id)
+        elif not have:
+            save_resume(job_id, base_resume(get_profile()), source="base")
+    have = get_resume(job_id)
+    if d["cover"] == "ai" and ai_ready and (d["redo"] or not (have and have.get("cover_letter"))):
+        draft_cover(job_id)
+
+
 def get_kit(job_id: str) -> dict | None:
     return db.query_one("SELECT * FROM kits WHERE job_id=%s", (job_id,))
 
@@ -316,7 +345,7 @@ def start(job_id: str, kind: str, *args) -> bool:
         if t and t["state"] == "running":
             return False
         _tasks[key] = {"state": "running", "error": "", "started": dt.datetime.now(dt.timezone.utc)}
-    fn = {"resume": tailor, "cover": draft_cover, "kit": draft_kit}[kind]
+    fn = {"resume": tailor, "cover": draft_cover, "kit": draft_kit, "package": package}[kind]
     ctx = contextvars.copy_context()
 
     def run():

@@ -18,7 +18,9 @@
         {% set ini = ((j.company or '?').split()|map('first')|join('')|upper)[:2] %}
         <span class="logo-box" aria-hidden="true" data-initials="{{ ini }}">{% if j.logo_url %}<img src="{{ j.logo_url }}" alt="" loading="lazy"
           referrerpolicy="no-referrer" onerror="this.parentNode.textContent=this.parentNode.dataset.initials">{% else %}{{ ini }}{% endif %}</span>
-        <div><a href="/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="small">{{ j.company }}{% if j.watched_company %} <span class="pill warn">watched</span>{% endif %}{% if j.paused %} <span class="pill">paused</span>{% endif %}</span></div>
+        {% set d = docs.get(j.id, {}) %}
+        <div><a href="/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="small">{{ j.company }}{% if j.watched_company %} <span class="pill warn">watched</span>{% endif %}{% if j.paused %} <span class="pill">paused</span>{% endif %}</span>
+          <div class="docs small" data-job="{{ j.id }}" data-state="{{ d.state or 'none' }}">{% include "_docs_cell.html" %}</div></div>
       </div></td>
       <td class="col-fit">{% if j.fit is not none %}<span class="fit {{ fl[1] }}" title="{{ fl[0] }}: {{ j.fit_why|join(' · ') }}">{{ j.fit }}</span>{% endif %}</td>
       {% set locs = j.location or [] %}
@@ -38,6 +40,8 @@
           {% if j.status != 'saved' %}<button name="status" value="saved">Save</button>{% endif %}
           {% if j.status != 'applied' %}<button name="status" value="applied">Applied</button>{% endif %}
           {% if j.status != 'hidden' %}<button name="status" value="hidden">Hide</button>{% else %}<button name="status" value="new">Restore</button>{% endif %}
+          <button type="button" class="make-docs" data-job="{{ j.id }}" title="Résumé{{ '' }} and cover letter, the way your Profile defaults say">Résumé</button>
+          <a class="btn" href="/apply/{{ j.id }}" title="Fill in the application in Job Finder's browser; stops for anything it doesn't know">Auto apply</a>
         </form>
       </td>
     </tr>

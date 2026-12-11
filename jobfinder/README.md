@@ -53,6 +53,26 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
 - **Filters apply as you change them**: ticking Remote or picking a sort updates the list straight away, and typing in
   the search box updates it when you pause.
 
+## Résumés, cover letters and Auto apply
+
+- **Profile → Résumé and cover letter defaults**: tailor the résumé with AI or use your base résumé as is; write a
+  cover letter with AI or not; and whether to write new ones when a job already has them.
+- **Résumé** on each row of the Jobs list makes them that way in the background; download links appear in the row.
+  A job's own page still has every choice by hand.
+- **Auto apply** on each row opens a page where Job Finder's own browser (on the server) goes through the
+  application while you watch:
+  - it makes the résumé/cover letter first if the job has none, opens the posting (signed in for LinkedIn, Indeed
+    and Dice when you are) and clicks Apply;
+  - fills what it knows from your Profile (name, contact, links, work authorization, sponsorship, salary, start date,
+    voluntary questions…), your saved answers and the job's Application questions, and attaches the files;
+  - **stops** for any required question it has no answer for (answer on the page; tick "Save to my standard
+    answers" so next time it knows), for consent boxes, sign-ins, account creation and human checks (do those by
+    clicking and typing in the browser view), and when it can't find Next or Submit;
+  - **never presses the final Submit**: you press **Submit application**. When the site confirms, the job is marked
+    Applied and added to Applications.
+- It handles ordinary web forms well. Sites built from custom widgets (Workday, some iCIMS forms) often need you to
+  click through parts in the browser view. One Auto apply runs at a time per account; it closes after 30 idle minutes.
+
 ## Commute radius (onsite and hybrid jobs)
 
 On **Profile → Commute**, set a radius in miles. Onsite and hybrid jobs farther than that from home are hidden from the

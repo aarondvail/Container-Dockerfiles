@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block body %}
+{% set busy_other = st.state not in ('none', 'submitted', 'error') and not mine %}
+<div class="card">
+  <h2 style="margin:0 0 4px">Auto apply: {{ job.title }}</h2>
+  <p class="small" style="margin:0">{{ job.company }} · <a href="{{ job.url }}" target="_blank" rel="noopener">open the posting yourself</a>
+    · <a href="/jobs/{{ job.id }}#docs">résumé and cover letter</a></p>
+</div>
+
+{% if request.query_params.get('msg') == 'profile' %}<div class="notice bad">Fill in your <a href="/profile">Profile</a> first: Auto apply answers from it.</div>{% endif %}
+
+{% if not mine or st.state in ('none',) %}
+<div class="card">
+  {% if busy_other %}
+  <p><b>Auto apply is busy</b> with {{ st.job.title if st.job else 'another job' }}{% if st.job %} at {{ st.job.company }}{% endif %}.
+    <a href="/apply/{{ st.job_id }}">Go to it</a>, or stop it to start this one.</p>
+  <form method="post" action="/apply-control/stop"><button>Stop the other one</button></form>
+  {% else %}
+  <h3 style="margin-top:0">What happens</h3>
+  <ol class="small" style="line-height:1.6">
+    <li>Your résumé{{ ' and cover letter' if doc_defaults.cover == 'ai' }} for this job are made the way your
+      <a href="/profile#docdefaults">Profile defaults</a> say, if the job doesn't have them yet.</li>
+    <li>Job Finder's own browser opens the posting{{ ' (signed in, if you are)' if job.source in ('LinkedIn','Indeed','Dice') }}
+      and clicks Apply. You watch it here.</li>
+    <li>It fills in what it knows from your Profile, your saved answers and this job's Application questions, and
+      attaches your résumé{{ ' and cover letter' if doc_defaults.cover == 'ai' }}.</li>
+    <li>It <b>stops and asks you</b> whenever a required question has no answer yet, the site wants a sign-in or a
+      human check, or it can't find the way forward. Answer here, or click and type in the browser view.</li>
+    <li>It <b>never presses the final Submit itself</b>. You look it over and press <b>Submit application</b>.</li>
+  </ol>
+  <form method="post" action="/apply/{{ job.id }}/start"><button class="primary" {{ '' if has_profile else 'disabled' }}>Start Auto apply</button></form>
+  {% endif %}
+</div>
+{% else %}
+
+<div class="card" id="apply-status" data-sig="{{ st.state }}|{{ (st.unknown or [])|map(attribute='id')|join(',') }}">
+  {% set pills = {'preparing': ('Getting documents ready', ''), 'starting': ('Starting', ''), 'running': ('Working', ''),
+                  'needs_you': ('Needs you', 'warn'), 'ready': ('Ready to submit', 'ok'), 'submitted': ('Submitted', 'ok'),
+                  'error': ('Stopped', 'bad')} %}
+  {% set pl = pills.get(st.state, (st.state, '')) %}
+  <p style="margin:0 0 8px"><span class="pill {{ pl[1] }}" id="st-pill">{{ pl[0] }}</span> <span id="st-msg">{{ st.message }}</span></p>
+
+  {% if st.state == 'needs_you' and st.unknown %}
+  <form method="post" action="/apply-control/answer" class="qa">
+    {% for u in st.unknown %}
+    <div class="q">
+      <label for="ans-{{ u.id }}"><b>{{ u.label }}</b></label>
+      {% if u.kind in ('select', 'radio') and u.options %}
+        <select id="ans-{{ u.id }}" name="ans-{{ u.id }}"><option value="">Choose…</option>
+          {% for o in u.options %}<option>{{ o }}</option>{% endfor %}</select>
+      {% elif u.kind == 'checkbox' %}
+        <label class="inline"><input type="checkbox" id="ans-{{ u.id }}" name="ans-{{ u.id }}" value="checked"> Tick this box</label>
+      {% elif u.kind == 'textarea' %}
+        <textarea id="ans-{{ u.id }}" name="ans-{{ u.id }}" rows="3"></textarea>
+      {% elif u.kind == 'file' %}
+        <span class="small">A file upload: use the browser view below, or skip it.</span>
+      {% else %}
+        <input id="ans-{{ u.id }}" name="ans-{{ u.id }}" style="width:100%">
+      {% endif %}
+      {% if u.kind not in ('file', 'checkbox') %}<label class="inline small"><input type="checkbox" name="rem-{{ u.id }}" value="1" checked> Save to my standard answers</label>{% endif %}
+    </div>
+    {% endfor %}
+    <div class="row"><button class="primary">Fill these in and continue</button></div>
+  </form>
+  {% endif %}
+
+  <div class="row" style="margin-top:10px">
+    {% if st.state == 'ready' %}
+      <form method="post" action="/apply-control/submit"><button class="primary">Submit application</button></form>
+    {% endif %}
+    {% if st.state in ('needs_you', 'ready') %}
+      <form method="post" action="/apply-control/continue"><button>Continue</button></form>
+    {% endif %}
+    {% if st.state == 'submitted' %}<a class="btn" href="/apps">Go to Applications</a>{% endif %}
+    {% if st.state in ('submitted', 'error') %}<form method="post" action="/apply/{{ job.id }}/start"><button>Start again</button></form>{% endif %}
+    <form method="post" action="/apply-control/stop"><button>{{ 'Close the browser' if st.state in ('submitted', 'error') else 'Stop' }}</button></form>
+  </div>
+</div>
+
+{% if st.state not in ('preparing', 'error') %}
+<div class="card">
+  <h3 style="margin-top:0">Browser view <span class="small">· click in it to click on the page · {{ st.url[:90] if st.url }}</span></h3>
+  <img id="view" src="/apply-view.jpg?ts=0" alt="(the page appears here)" width="1280" height="900">
+  <form class="row" id="typebox" style="margin-top:8px" onsubmit="return false">
+    <input id="typetext" placeholder="Type into the field you clicked" style="flex:1 1 320px">
+    <button type="button" data-act="type">Type it</button>
+    <button type="button" data-key="Tab">Tab</button><button type="button" data-key="Enter">Enter</button>
+    <button type="button" data-key="Backspace">⌫</button>
+    <button type="button" data-scroll="-600">Scroll up</button><button type="button" data-scroll="600">Scroll down</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <details {{ 'open' if st.state == 'submitted' }}><summary><b>Filled in so far</b> ({{ (st.filled or [])|length }})</summary>
+    <ul class="small">{% for f in st.filled or [] %}<li>{{ f }}</li>{% else %}<li>Nothing yet.</li>{% endfor %}</ul></details>
+  <details><summary class="small">Log</summary><pre class="small" style="white-space:pre-wrap">{{ (st.log or [])|join('\n') }}</pre></details>
+</div>
+
+<style>
+  #view { width:100%; height:auto; border:1px solid var(--line); border-radius:8px; cursor:crosshair; background:#fff }
+  .qa .q { padding:8px 0; border-bottom:1px solid var(--line) } .qa .q > label { display:block; margin-bottom:4px }
+  .qa select, .qa textarea { width:100% }
+</style>
+<script>
+(() => {
+  const view = document.getElementById('view'), box = document.getElementById('apply-status');
+  const post = (url, data) => fetch(url, {method: 'POST', headers: {'Accept': 'application/json'}, body: new URLSearchParams(data)});
+  let n = 0;
+  const refresh = () => { if (view) view.src = '/apply-view.jpg?ts=' + (++n); };
+  if (view) {
+    view.addEventListener('click', async e => {
+      const r = view.getBoundingClientRect();
+      await post('/apply-control/click', {x: (e.clientX - r.left) * 1280 / r.width, y: (e.clientY - r.top) * 900 / r.height});
+      refresh();
+    });
+    document.getElementById('typebox').addEventListener('click', async e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.act === 'type') { const t = document.getElementById('typetext'); await post('/apply-control/type', {text: t.value}); t.value = ''; }
+      else if (b.dataset.key) await post('/apply-control/key', {key: b.dataset.key});
+      else if (b.dataset.scroll) await post('/apply-control/scroll', {y: b.dataset.scroll});
+      refresh();
+    });
+  }
+  // Keep the status and the view current; reload when there's something new to answer.
+  setInterval(async () => {
+    refresh();
+    try {
+      const s = await (await fetch('/apply-status')).json();
+      const sig = (s.state || '') + '|' + (s.unknown || []).map(u => u.id).join(',');
+      const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('.qa, #typebox');
+      if (box && sig !== box.dataset.sig && !typing) location.reload();
+      else if (box) document.getElementById('st-msg').textContent = s.message || '';
+    } catch (e) {}
+  }, 2500);
+})();
+</script>
+{% endif %}
+{% endblock %}

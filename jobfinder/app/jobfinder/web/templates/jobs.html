@@ -55,6 +55,7 @@
   .acts { display:grid; grid-template-columns:1fr 1fr; gap:4px }
   .acts .btn, .acts button { padding:3px 6px; font-size:12px; text-align:center; text-decoration:none; width:100% }
   @media (max-width: 900px) { .col-src, .col-date { display:none } }
+  .docs { margin-top:2px } .docs:empty { display:none }
 </style>
 <script>
 // Live filters: every change re-asks the server for just the results and swaps them in, keeping your cursor.
@@ -78,6 +79,30 @@
   form.addEventListener('input', e => { if (e.target.matches('input[type=text], input:not([type]), input[type=number], input[type=search]')) {
     clearTimeout(timer); timer = setTimeout(update, 350); } });
   form.addEventListener('submit', e => { e.preventDefault(); clearTimeout(timer); update(); });
+
+  // Résumé button: writes the documents in the background, then shows download links in the row.
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  function cell(id, d) {
+    const el = out.querySelector(`.docs[data-job="${CSS.escape(id)}"]`); if (!el) return;
+    el.dataset.state = d.state; const u = '/jobs/' + encodeURIComponent(id);
+    el.innerHTML = d.state === 'running' ? '<span class="pill">writing résumé…</span>'
+      : d.state === 'error' ? `<span class="pill warn" title="${esc(d.error)}">couldn't write it</span> <a href="${u}#docs">details</a>`
+      : d.resume ? `<a href="${u}/resume.docx">Résumé</a>${d.cover ? ` · <a href="${u}/cover.docx">Cover letter</a>` : ''} · <a href="${u}#docs">edit</a>` : '';
+  }
+  out.addEventListener('click', async e => {
+    const b = e.target.closest('.make-docs'); if (!b) return;
+    b.disabled = true;
+    try {
+      const r = await fetch(`/jobs/${encodeURIComponent(b.dataset.job)}/package`, {method: 'POST', headers: {'Accept': 'application/json'}});
+      const d = await r.json(); cell(b.dataset.job, d);   // errors show in the row (hover for the reason)
+    } finally { b.disabled = false; }
+  });
+  setInterval(async () => {
+    const ids = [...out.querySelectorAll('.docs[data-state="running"]')].map(e => e.dataset.job);
+    if (!ids.length) return;
+    const r = await fetch('/docs-status?ids=' + ids.map(encodeURIComponent).join(','));
+    if (r.ok) { const all = await r.json(); for (const [id, d] of Object.entries(all)) cell(id, d); }
+  }, 4000);
 })();
 </script>
 {% endblock %}

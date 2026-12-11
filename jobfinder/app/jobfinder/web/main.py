@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import ai, clock, db, documents, fit, geo, gmail, notify, pay, users, vault
+from .. import ai, apply, clock, db, documents, fit, geo, gmail, notify, pay, users, vault
 from ..browser import SITES
 from ..logins import credentials, forget_credentials, manager, save_credentials, saved_credentials
 from ..rules import slug
@@ -151,14 +151,114 @@ def jobs(request: Request, status: str = "new", source: str = "", q: str = "", r
     order = {"found": "found_at DESC", "posted": "posted_at DESC NULLS LAST", "fit": "fit DESC NULLS LAST, found_at DESC",
              "pay": "(CASE WHEN salary_period='hourly' THEN max_salary*2080 ELSE max_salary END) DESC NULLS LAST"}.get(sort, "found_at DESC")
     rows = db.query(f"SELECT * FROM jobs WHERE {' AND '.join(where)} ORDER BY {order} LIMIT 300", params)
+    docs = _docs_state([r["id"] for r in rows])
     counts = {r["status"]: r["n"] for r in db.query("SELECT status, count(*) n FROM jobs GROUP BY status")}
     ctx = dict(jobs=rows, counts=counts, below=below, pay_floor=pay.floor(ps), pay_cfg=ps, fit_label=fit.label,
-               far=far, geo_cfg=gs, geo_on=geo.active(gs), sorts=SORTS,
+               far=far, geo_cfg=gs, geo_on=geo.active(gs), sorts=SORTS, docs=docs,
                f={"status": status, "source": source, "q": q, "remote": remote, "min_pay": min_pay, "sort": sort,
                   "show_paused": show_paused, "show_below": show_below, "min_fit": min_fit, "show_far": show_far})
     if partial:                        # live filtering: just the results, swapped in by the page's script
         return templates.TemplateResponse(request, "_job_rows.html", ctx)
     return render(request, "jobs.html", **ctx)
+
+
+def _docs_state(ids: list[str]) -> dict:
+    """job id -> {state: running | done | error | none, error, resume, cover} for the Jobs list."""
+    if not ids:
+        return {}
+    have = {r["job_id"]: r for r in db.query("SELECT job_id, (cover_letter <> '') AS cover FROM resumes "
+                                             "WHERE job_id = ANY(%s)", (ids,))}
+    out = {}
+    for i in ids:
+        t = documents.task(i, "package") or {}
+        out[i] = {"state": t.get("state") or ("done" if i in have else "none"), "error": t.get("error", ""),
+                  "resume": i in have, "cover": bool(have.get(i, {}).get("cover"))}
+    return out
+
+
+@app.post("/jobs/{job_id}/package")
+def job_package(request: Request, job_id: str):
+    """Résumé (and cover letter) for this job the way Profile -> Résumé and cover letter defaults say."""
+    if not db.query_one("SELECT 1 AS x FROM jobs WHERE id=%s", (job_id,)):
+        raise HTTPException(404)
+    if not documents.has_profile():
+        msg = "Fill in your Profile first: résumés start from it."
+        if "json" in request.headers.get("accept", ""):
+            return JSONResponse({"state": "error", "error": msg}, status_code=400)
+        return _job_done(job_id, msg)
+    documents.start(job_id, "package")
+    if "json" in request.headers.get("accept", ""):
+        return _docs_state([job_id])[job_id]
+    return _job_done(job_id, "Writing your résumé and cover letter. This page updates when they're ready.")
+
+
+@app.get("/docs-status")
+def docs_status(ids: str = ""):
+    return _docs_state([i for i in ids.split(",") if i][:300])
+
+
+# ---- Auto apply ---------------------------------------------------------------------------------------------
+@app.get("/apply/{job_id}", response_class=HTMLResponse)
+def apply_page(request: Request, job_id: str):
+    job = db.query_one("SELECT * FROM jobs WHERE id=%s", (job_id,))
+    if not job:
+        raise HTTPException(404)
+    st = apply.manager.status()
+    return render(request, "apply.html", job=job, st=st, mine=st.get("job_id") == job_id,
+                  has_profile=documents.has_profile(), doc_defaults=documents.doc_defaults())
+
+
+@app.post("/apply/{job_id}/start")
+def apply_start(job_id: str):
+    if not db.query_one("SELECT 1 AS x FROM jobs WHERE id=%s", (job_id,)):
+        raise HTTPException(404)
+    if not documents.has_profile():
+        return RedirectResponse(f"/apply/{urllib.parse.quote(job_id)}?msg=profile", status_code=303)
+    apply.manager.start(job_id)
+    return RedirectResponse(f"/apply/{urllib.parse.quote(job_id)}", status_code=303)
+
+
+@app.get("/apply-status")
+def apply_status():
+    return apply.manager.status()
+
+
+@app.get("/apply-view.jpg")
+def apply_view():
+    data = apply.manager.screenshot()
+    if not data:
+        raise HTTPException(404)
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/apply-control/{action}")
+async def apply_control(request: Request, action: str):
+    """The page's buttons and the browser view: answer, continue, submit, stop, click, type, key, scroll."""
+    form = await request.form()
+    m = apply.manager
+    if action == "answer":
+        answers = {k[4:]: str(v).strip() for k, v in form.items() if k.startswith("ans-")}
+        remember = {k[4:] for k, v in form.items() if k.startswith("rem-") and v}
+        m.answer(answers, remember)
+    elif action == "continue":
+        m.resume()
+    elif action == "submit":
+        m.send()
+    elif action == "stop":
+        await run_in_threadpool(m.stop)
+    elif action in ("click", "type", "key", "scroll"):
+        def num(k):
+            try:
+                return float(form.get(k) or 0)
+            except ValueError:
+                return 0.0
+        await run_in_threadpool(m.view, action, x=num("x"), y=num("y"), text=str(form.get("text") or "")[:2000],
+                                key=str(form.get("key") or ""))
+    else:
+        raise HTTPException(404)
+    if "json" in request.headers.get("accept", ""):
+        return {"ok": True}
+    return back(request)
 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -228,7 +328,7 @@ def _commute_ctx(p: dict) -> dict:
     gs = geo.settings(p)
     point = geo.locate(gs["home"], online=True) if gs["home"] else None
     return {"commute": gs, "home_found": point is not None, "defaults": list_defaults(p), "sorts": SORTS,
-            "sources": SOURCES}
+            "sources": SOURCES, "doc_defaults": documents.doc_defaults(p), "ai_ready": ai.describe()["ready"]}
 
 
 @app.get("/profile", response_class=HTMLResponse)
@@ -278,6 +378,9 @@ async def profile_save(request: Request):
         radius = float((form.get("commute_radius") or "").replace(",", "").strip() or 0) or None
     except ValueError:
         radius = None
+    p["docDefaults"] = {"resume": "base" if form.get("doc_resume") == "base" else "ai",
+                        "cover": "none" if form.get("doc_cover") == "none" else "ai",
+                        "redo": form.get("doc_redo") == "1"}
     p["listDefaults"] = {"sort": form.get("def_sort") or "found", "minFit": form.get("def_min_fit") or 0,
                          "remote": form.get("def_remote") == "1", "source": form.get("def_source") or ""}
     p["commute"] = {"home": (form.get("commute_home") or "").strip(), "radius": radius,

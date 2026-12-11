@@ -37,6 +37,26 @@
     (≈ ${{ '{:,.2f}'.format(floor / 2080) }}/hr).{% else %}No base salary set, so no jobs are hidden for pay.{% endif %}</p>
 </div>
 
+<div class="card" id="docdefaults">
+  <h2>Résumé and cover letter defaults</h2>
+  <p class="small">Used by the <b>Résumé</b> button on the Jobs list and by Auto apply. On a job's own page you can still
+    pick each one by hand.{% if not ai_ready %} <b>No AI is set up</b>, so AI choices fall back to your base résumé and no cover letter.{% endif %}</p>
+  <div class="grid">
+    <label>Résumé
+      <select name="doc_resume" style="width:100%">
+        <option value="ai" {{ 'selected' if doc_defaults.resume == 'ai' }}>Tailor it to the posting with AI</option>
+        <option value="base" {{ 'selected' if doc_defaults.resume == 'base' }}>Use my base résumé as is</option>
+      </select></label>
+    <label>Cover letter
+      <select name="doc_cover" style="width:100%">
+        <option value="ai" {{ 'selected' if doc_defaults.cover == 'ai' }}>Write one with AI</option>
+        <option value="none" {{ 'selected' if doc_defaults.cover == 'none' }}>No cover letter</option>
+      </select></label>
+    <label class="inline" style="align-self:end"><input type="checkbox" name="doc_redo" value="1" {{ 'checked' if doc_defaults.redo }}>
+      Write new ones even when a job already has them</label>
+  </div>
+</div>
+
 <div class="card" id="defaults">
   <h2>Jobs list defaults</h2>
   <p class="small">How the Jobs list starts out each time you open it. You can still change the filters there; this is
