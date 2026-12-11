@@ -56,7 +56,7 @@ def test_best_fit_sort_filter_and_rescore(fresh_db):
     assert "DevSecOps Engineer" in page and "Java Developer" not in page
     # partial=1 is just the results, for live filtering
     part = c.get("/?min_fit=60&partial=1").text
-    assert "<form" not in part.split("<table>")[0] and "DevSecOps Engineer" in part and "<html" not in part
+    assert "<form" not in part.split("<table")[0] and "DevSecOps Engineer" in part and "<html" not in part
     # a profile change rescores everything
     before = db.query_one("SELECT fit FROM jobs WHERE id='weak'")["fit"]
     p = documents.get_profile(); p["targetTitles"] = ["Java Developer"]; documents.save_profile(p)
@@ -137,3 +137,27 @@ def test_gmail_waits_out_rate_limit(monkeypatch):
     gmail._spent.clear()
     assert gmail._run(Req()) == {"threads": []}
     assert len(calls) == 3 and slept.count(65) == 2
+
+
+def test_list_defaults_and_compact_table(fresh_db):
+    from jobfinder.web.main import app
+
+    db = fresh_db
+    _profile(db)
+    _add(db, "great", "DevSecOps Engineer", "AWS Terraform Kubernetes Jenkins Python Docker Ansible Linux", hi=170000)
+    _add(db, "weak", "Java Developer", "Spring", remote=False)
+    db.execute("UPDATE jobs SET location='{\"Raleigh-Durham-Chapel Hill Metropolitan Area\",\"Austin, TX\"}' WHERE id='weak'")
+    c = login(TestClient(app))
+    page = c.get("/").text
+    assert 'value="found" selected' in page                    # no default yet: newest found
+    c.post("/profile", data={"name": "Me", "def_sort": "fit", "def_min_fit": "60", "def_remote": "1"})
+    prof = c.get("/profile").text
+    assert 'value="fit" selected' in prof and 'value="60" selected' in prof
+    page = c.get("/").text                                     # a fresh visit starts from the defaults
+    assert 'value="fit" selected' in page and 'name="remote" value="1" checked' in page
+    assert "DevSecOps Engineer" in page and "Java Developer" not in page
+    page = c.get("/?status=new&sort=found").text               # filters in the address win
+    assert 'value="found" selected' in page and "Java Developer" in page
+    assert c.get("/?min_fit=&min_pay=").status_code == 200     # empty boxes from the plain form
+    # compact cells: first location + count, short pay
+    assert "+1</span>" in page and "$170k" in c.get("/?sort=found").text

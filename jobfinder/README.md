@@ -48,6 +48,8 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
   Scores update by themselves when you change your Profile, criteria or pay floor.
 - **Logos** are linked from the job site (LinkedIn, Himalayas, Indeed and Dice when they show one), never downloaded.
   Companies without one show their initials.
+- **Defaults**: Profile → Jobs list defaults sets how the list starts out (sort, fit, source, remote only) each time
+  you open Jobs. Filters you pick there still apply until you leave the page.
 - **Filters apply as you change them**: ticking Remote or picking a sort updates the list straight away, and typing in
   the search box updates it when you pause.
 

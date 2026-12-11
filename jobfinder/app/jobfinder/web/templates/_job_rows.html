@@ -9,27 +9,31 @@
 </div>
 <div class="card">
   <p class="small" style="margin:0 0 8px">{{ jobs|length }}{% if jobs|length == 300 %}+{% endif %} role{{ 's' if jobs|length != 1 }}</p>
-  <table>
-    <tr><th>Role</th><th>Fit</th><th>Location</th><th>Pay</th><th>Source</th><th>Posted</th><th></th></tr>
+  <table class="jobs-table">
+    <tr><th>Role</th><th>Fit</th><th>Location</th><th>Pay</th><th class="col-src">Source</th><th class="col-date">Posted</th><th></th></tr>
     {% for j in jobs %}
     {% set fl = fit_label(j.fit) %}
     <tr>
-      <td><div class="role">
+      <td class="col-role"><div class="role">
         {% set ini = ((j.company or '?').split()|map('first')|join('')|upper)[:2] %}
         <span class="logo-box" aria-hidden="true" data-initials="{{ ini }}">{% if j.logo_url %}<img src="{{ j.logo_url }}" alt="" loading="lazy"
           referrerpolicy="no-referrer" onerror="this.parentNode.textContent=this.parentNode.dataset.initials">{% else %}{{ ini }}{% endif %}</span>
         <div><a href="/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="small">{{ j.company }}{% if j.watched_company %} <span class="pill warn">watched</span>{% endif %}{% if j.paused %} <span class="pill">paused</span>{% endif %}</span></div>
       </div></td>
-      <td>{% if j.fit is not none %}<span class="fit {{ fl[1] }}" title="{{ fl[0] }}: {{ j.fit_why|join(' · ') }}">{{ j.fit }}</span>{% endif %}</td>
-      <td class="small">{{ j.location|join(', ') }}{% if j.remote %} <span class="pill ok">remote</span>{% elif j.distance_mi is not none %}
-        <br>{{ '{:,.0f}'.format(j.distance_mi) }} mi{% if geo_on and j.distance_mi > geo_cfg.radius %} <span class="pill warn">too far</span>{% endif %}{% endif %}</td>
-      <td class="small">{% if j.max_salary %}${{ '{:,.0f}'.format(j.min_salary or j.max_salary) }}{% if j.max_salary != j.min_salary %}–{{ '{:,.0f}'.format(j.max_salary) }}{% endif %}{% if j.salary_period == 'hourly' %}/hr{% endif %}{% endif %}
-        {% if j.pay_source == 'description' %}<br><span class="small" title="Read from the posting's text">from description</span>{% endif %}
+      <td class="col-fit">{% if j.fit is not none %}<span class="fit {{ fl[1] }}" title="{{ fl[0] }}: {{ j.fit_why|join(' · ') }}">{{ j.fit }}</span>{% endif %}</td>
+      {% set locs = j.location or [] %}
+      {% set vague = not locs or (locs|length == 1 and locs[0]|lower in ('united states', 'usa', 'us', 'remote', 'anywhere')) %}
+      <td class="small col-loc" title="{{ locs|join('; ') }}">
+        {% if not (j.remote and vague) %}<div class="locline"><span class="clip">{{ (locs[0] if locs else '')|place }}</span>{% if locs|length > 1 %}<span class="more">+{{ locs|length - 1 }}</span>{% endif %}</div>{% endif %}
+        {% if j.remote %}<span class="pill ok">remote</span>{% else %}{% if 'hybrid' in (locs|join(' ')|lower) %}<span class="pill">hybrid</span> {% endif %}{% if j.distance_mi is not none %}{{ '{:,.0f}'.format(j.distance_mi) }} mi{% if geo_on and j.distance_mi > geo_cfg.radius %} <span class="pill warn">too far</span>{% endif %}{% endif %}{% endif %}</td>
+      <td class="small col-pay">{% if j.max_salary %}<span title="${{ '{:,.0f}'.format(j.min_salary or j.max_salary) }}{% if j.max_salary != j.min_salary %}–{{ '{:,.0f}'.format(j.max_salary) }}{% endif %}{{ '/hr' if j.salary_period == 'hourly' else '/yr' }}">{{ (j.min_salary or j.max_salary)|money }}{% if j.max_salary != j.min_salary %}–{{ j.max_salary|money }}{% endif %}{% if j.salary_period == 'hourly' %}/hr{% endif %}</span>{% endif %}
+        {% if j.pay_source == 'description' %}<br><span class="small" title="Read from the posting's text">from text</span>{% endif %}
         {% if f.show_below and pay_floor and j.max_salary and ((j.max_salary * 2080) if j.salary_period == 'hourly' else j.max_salary) < pay_floor %}<br><span class="pill warn">below floor</span>{% endif %}</td>
-      <td class="small">{{ j.source }}{% if j.alert_name %}<br>alert: {{ j.alert_name }}{% elif j.search_name %}<br>{{ j.search_name }}{% endif %}</td>
-      <td class="small">{{ j.posted_at|when('%b %d', False) if j.posted_at else '' }}</td>
-      <td>
-        <form method="post" action="/jobs/{{ j.id }}/status" class="row">
+      {% set via = ('alert: ' ~ j.alert_name) if j.alert_name else (j.search_name or '') %}
+      <td class="small col-src" title="{{ j.source }}{% if via %} · {{ via }}{% endif %}">{{ j.source }}{% if via %}<span class="clip2">{{ via }}</span>{% endif %}</td>
+      <td class="small col-date">{{ j.posted_at|when('%b %d', False) if j.posted_at else '' }}</td>
+      <td class="col-act">
+        <form method="post" action="/jobs/{{ j.id }}/status" class="acts">
           <a class="btn" href="{{ j.url }}" target="_blank" rel="noopener">Open</a>
           {% if j.status != 'saved' %}<button name="status" value="saved">Save</button>{% endif %}
           {% if j.status != 'applied' %}<button name="status" value="applied">Applied</button>{% endif %}

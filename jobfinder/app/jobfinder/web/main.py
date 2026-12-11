@@ -25,6 +25,32 @@ HERE = pathlib.Path(__file__).parent
 templates = Jinja2Templates(directory=str(HERE / "templates"))
 templates.env.filters["when"] = clock.fmt          # {{ t|when('%b %d %H:%M') }} -> "Dec 11 06:31 EST"
 templates.env.globals["clock"] = clock
+
+
+def _money(v) -> str:
+    """$160k, $162.5k, $75 (hourly rates stay as dollars)."""
+    if v is None:
+        return ""
+    v = float(v)
+    if v < 1000:
+        return f"${v:,.0f}" if v == int(v) else f"${v:,.2f}"
+    k = v / 1000
+    return f"${k:,.0f}k" if abs(k - round(k)) < 0.05 else f"${k:,.1f}k"
+
+
+templates.env.filters["money"] = _money
+
+
+def _place(loc: str) -> str:
+    """'Tampa-St. Petersburg-Clearwater Metropolitan Area' -> 'Tampa-St. Petersburg-Clearwater'; drops '(Hybrid)'."""
+    import re
+
+    t = re.sub(r"\((hybrid|on-?site|remote|in office)\)", "", loc or "", flags=re.I)
+    t = re.sub(r"^greater\s+|\s+(metropolitan|metro)?\s*area$|,\s*united states$", "", t.strip(), flags=re.I)
+    return t.strip(" ,") or (loc or "")
+
+
+templates.env.filters["place"] = _place
 COOKIE = "jf_session"
 OPEN_PATHS = {"/healthz", "/login", "/signup"}
 
@@ -84,10 +110,15 @@ def lines(text: str) -> list[str]:
 # ---- jobs --------------------------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 def jobs(request: Request, status: str = "new", source: str = "", q: str = "", remote: str = "",
-         min_pay: int = 0, sort: str = "found", show_paused: str = "", show_below: str = "", min_fit: int = 0,
+         min_pay: str = "", sort: str = "found", show_paused: str = "", show_below: str = "", min_fit: str = "",
          show_far: str = "", partial: str = ""):
+    min_pay = int(min_pay) if min_pay.strip().isdigit() else 0     # empty boxes arrive as "" from the plain form
+    min_fit = int(min_fit) if min_fit.strip().isdigit() else 0
     fit.refresh()                      # only does work when there are unscored jobs or your profile changed
     geo.refresh()                      # distances from the bundled town list (online lookups happen during scans)
+    if not request.query_params:       # a fresh visit: start from your defaults (Profile -> Jobs list defaults)
+        d = list_defaults()
+        sort, min_fit, remote, source = d["sort"], d["minFit"], "1" if d["remote"] else "", d["source"]
     where, params = ["status = %s"], [status]
     if min_fit:
         where.append("fit >= %s"); params.append(min_fit)
@@ -122,7 +153,7 @@ def jobs(request: Request, status: str = "new", source: str = "", q: str = "", r
     rows = db.query(f"SELECT * FROM jobs WHERE {' AND '.join(where)} ORDER BY {order} LIMIT 300", params)
     counts = {r["status"]: r["n"] for r in db.query("SELECT status, count(*) n FROM jobs GROUP BY status")}
     ctx = dict(jobs=rows, counts=counts, below=below, pay_floor=pay.floor(ps), pay_cfg=ps, fit_label=fit.label,
-               far=far, geo_cfg=gs, geo_on=geo.active(gs),
+               far=far, geo_cfg=gs, geo_on=geo.active(gs), sorts=SORTS,
                f={"status": status, "source": source, "q": q, "remote": remote, "min_pay": min_pay, "sort": sort,
                   "show_paused": show_paused, "show_below": show_below, "min_fit": min_fit, "show_far": show_far})
     if partial:                        # live filtering: just the results, swapped in by the page's script
@@ -177,10 +208,27 @@ def _year(v):
         return None
 
 
+SORTS = {"found": "Newest found", "posted": "Newest posted", "fit": "Best fit", "pay": "Highest pay"}
+SOURCES = ["LinkedIn", "Indeed", "Dice", "Himalayas"]
+
+
+def list_defaults(p: dict | None = None) -> dict:
+    """How the Jobs list starts out (Profile -> Jobs list defaults)."""
+    d = ((p if p is not None else documents.get_profile()).get("listDefaults")) or {}
+    try:
+        min_fit = int(d.get("minFit") or 0)
+    except (TypeError, ValueError):
+        min_fit = 0
+    return {"sort": d.get("sort") if d.get("sort") in SORTS else "found",
+            "minFit": min_fit if min_fit in (0, 40, 60, 80) else 0,
+            "remote": bool(d.get("remote")), "source": d.get("source") if d.get("source") in SOURCES else ""}
+
+
 def _commute_ctx(p: dict) -> dict:
     gs = geo.settings(p)
     point = geo.locate(gs["home"], online=True) if gs["home"] else None
-    return {"commute": gs, "home_found": point is not None}
+    return {"commute": gs, "home_found": point is not None, "defaults": list_defaults(p), "sorts": SORTS,
+            "sources": SOURCES}
 
 
 @app.get("/profile", response_class=HTMLResponse)
@@ -230,6 +278,8 @@ async def profile_save(request: Request):
         radius = float((form.get("commute_radius") or "").replace(",", "").strip() or 0) or None
     except ValueError:
         radius = None
+    p["listDefaults"] = {"sort": form.get("def_sort") or "found", "minFit": form.get("def_min_fit") or 0,
+                         "remote": form.get("def_remote") == "1", "source": form.get("def_source") or ""}
     p["commute"] = {"home": (form.get("commute_home") or "").strip(), "radius": radius,
                     "unknown": "hide" if form.get("commute_unknown") == "hide" else "show"}
     answers = {k: (form.get(f"ans-{k}") or "").strip() for k, _, _ in documents.ANSWER_FIELDS}

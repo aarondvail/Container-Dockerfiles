@@ -37,6 +37,24 @@
     (≈ ${{ '{:,.2f}'.format(floor / 2080) }}/hr).{% else %}No base salary set, so no jobs are hidden for pay.{% endif %}</p>
 </div>
 
+<div class="card" id="defaults">
+  <h2>Jobs list defaults</h2>
+  <p class="small">How the Jobs list starts out each time you open it. You can still change the filters there; this is
+    just where it begins.</p>
+  <div class="grid">
+    <label>Sort by
+      <select name="def_sort" style="width:100%">{% for v, l in sorts.items() %}<option value="{{ v }}" {{ 'selected' if defaults.sort == v }}>{{ l }}</option>{% endfor %}</select></label>
+    <label>Fit
+      <select name="def_min_fit" style="width:100%">
+        {% for v, l in [(0, 'Any fit'), (40, 'Fair fit or better'), (60, 'Good fit or better'), (80, 'Great fit only')] %}<option value="{{ v }}" {{ 'selected' if defaults.minFit == v }}>{{ l }}</option>{% endfor %}
+      </select></label>
+    <label>Source
+      <select name="def_source" style="width:100%"><option value="">All sources</option>
+        {% for s in sources %}<option {{ 'selected' if defaults.source == s }}>{{ s }}</option>{% endfor %}</select></label>
+    <label class="inline" style="align-self:end"><input type="checkbox" name="def_remote" value="1" {{ 'checked' if defaults.remote }}> Remote only</label>
+  </div>
+</div>
+
 <div class="card" id="commute">
   <h2>Commute</h2>
   <p class="small">Onsite and hybrid jobs farther than this from home are hidden from the Jobs list, the API and Telegram

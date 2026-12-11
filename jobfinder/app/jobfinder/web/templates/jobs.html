@@ -18,11 +18,8 @@
     <label class="inline"><input type="checkbox" name="show_paused" value="1" {{ 'checked' if f.show_paused }}> Show paused</label>
     {% if geo_on %}<label class="inline"><input type="checkbox" name="show_far" value="1" {{ 'checked' if f.show_far }}> Show outside my radius</label>{% endif %}
     {% if pay_floor %}<label class="inline"><input type="checkbox" name="show_below" value="1" {{ 'checked' if f.show_below }}> Show below my pay floor</label>{% endif %}
-    <select name="sort">
-      <option value="found" {{ 'selected' if f.sort == 'found' }}>Newest found</option>
-      <option value="posted" {{ 'selected' if f.sort == 'posted' }}>Newest posted</option>
-      <option value="fit" {{ 'selected' if f.sort == 'fit' }}>Best fit</option>
-      <option value="pay" {{ 'selected' if f.sort == 'pay' }}>Highest pay</option>
+    <select name="sort" title="Sort (your default is set on the Profile page)">
+      {% for v, l in sorts.items() %}<option value="{{ v }}" {{ 'selected' if f.sort == v }}>{{ l }}</option>{% endfor %}
     </select>
     <noscript><button>Filter</button></noscript>
     <span class="small" id="filter-busy" hidden>Updating…</span>
@@ -42,6 +39,22 @@
   @media (prefers-color-scheme: dark) { .fit.ok { background:#0f2a1a; color:#7fd8a0; border-color:#1f5a36 }
     .fit.warn { background:#2c2310; color:#f2c46b; border-color:#5a4718 } }
   .filter-note[hidden] { display:none }
+  /* compact table: long locations and alert names are cut to fit (hover shows the whole text) */
+  .jobs-table td { vertical-align:middle }
+  .col-role { min-width:260px }
+  .col-fit { width:56px }
+  .col-loc { width:150px; max-width:150px }
+  .col-loc .locline { display:flex; gap:4px; align-items:baseline; min-width:0 }
+  .col-loc .clip { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .col-loc .more { flex:0 0 auto; color:var(--muted); font-size:11px }
+  .col-pay { width:110px; white-space:nowrap }
+  .col-src { width:130px; max-width:130px }
+  .clip2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:11px; opacity:.85 }
+  .col-date { width:52px; white-space:nowrap }
+  .col-act { width:154px }
+  .acts { display:grid; grid-template-columns:1fr 1fr; gap:4px }
+  .acts .btn, .acts button { padding:3px 6px; font-size:12px; text-align:center; text-decoration:none; width:100% }
+  @media (max-width: 900px) { .col-src, .col-date { display:none } }
 </style>
 <script>
 // Live filters: every change re-asks the server for just the results and swaps them in, keeping your cursor.
