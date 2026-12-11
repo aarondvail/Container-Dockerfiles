@@ -41,7 +41,7 @@
           {% if j.status != 'applied' %}<button name="status" value="applied">Applied</button>{% endif %}
           {% if j.status != 'hidden' %}<button name="status" value="hidden">Hide</button>{% else %}<button name="status" value="new">Restore</button>{% endif %}
           <button type="button" class="make-docs" data-job="{{ j.id }}" title="Résumé{{ '' }} and cover letter, the way your Profile defaults say">Résumé</button>
-          <a class="btn" href="/apply/{{ j.id }}" title="Fill in the application in Job Finder's browser; stops for anything it doesn't know">Auto apply</a>
+          <a class="btn" href="/apply/{{ j.id }}" target="_blank" rel="noopener" title="Fill in the application in Job Finder's browser; stops for anything it doesn't know">Auto apply</a>
         </form>
       </td>
     </tr>

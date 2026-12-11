@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block body %}
+{% if msg %}<div class="notice">{{ msg }}</div>{% endif %}
+<div class="card">
+  <h2>Learned answers</h2>
+  <p class="small">Every question Auto apply couldn't answer lands here, with the answer you gave it. Next time a form asks
+    the same question (or nearly the same) it answers by itself, and it picks the closest option when the wording of the
+    choices differs (“White” matches “White (Not Hispanic or Latino)”). Answer the waiting ones ahead of time to make the
+    next application faster. Your Profile's contact details, work authorization, salary and voluntary questions are
+    used too: see <a href="/profile">Profile</a>.</p>
+  <form method="post" action="/profile/answers">
+    <table>
+      <tr><th>Question</th><th style="width:38%">Your answer</th><th>Seen</th><th>Forget</th></tr>
+      {% for r in rows %}
+      <tr>
+        <td>{{ r.label }}{% if not r.answer %} <span class="pill warn">waiting</span>{% endif %}
+          {% if r.options %}<div class="small">Choices seen: {{ r.options|join(' · ') }}</div>{% endif %}</td>
+        <td><input type="hidden" name="key-{{ loop.index0 }}" value="{{ r.key }}">
+          {% if r.options %}
+          <select name="ans-{{ loop.index0 }}" style="width:100%"><option value="">—</option>
+            {% for o in r.options %}<option {{ 'selected' if r.answer == o }}>{{ o }}</option>{% endfor %}
+            {% if r.answer and r.answer not in r.options %}<option selected>{{ r.answer }}</option>{% endif %}</select>
+          {% elif r.kind == 'textarea' %}<textarea name="ans-{{ loop.index0 }}" rows="2">{{ r.answer or '' }}</textarea>
+          {% else %}<input name="ans-{{ loop.index0 }}" value="{{ r.answer or '' }}" style="width:100%">{% endif %}</td>
+        <td class="small">{{ r.seen }}×<br>{{ r.last_seen|when('%b %d', False) }}</td>
+        <td><input type="checkbox" name="del-{{ loop.index0 }}" value="1" aria-label="Forget this question"></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="small">Nothing yet. Questions show up here the first time Auto apply can't answer one.</td></tr>
+      {% endfor %}
+    </table>
+    {% if rows %}<p><button class="primary">Save answers</button></p>{% endif %}
+  </form>
+</div>
+{% endblock %}

@@ -179,7 +179,7 @@ def test_worker_scans_each_account(fresh_db, monkeypatch):
     db = fresh_db
     bob = users.create_user("bob", "bob-password-1")
     seen = []
-    monkeypatch.setattr(worker, "run_scan", lambda trigger: seen.append((users.current.get()["username"], trigger))
+    monkeypatch.setattr(worker, "run_scan", lambda trigger, kind="all": seen.append((users.current.get()["username"], trigger))
                         or {"new": 0, "problems": []})
     monkeypatch.setattr(worker.notify, "poll_commands", lambda _r: None)
     monkeypatch.setattr(worker.notify, "flush_pending", lambda: None)

@@ -29,12 +29,16 @@ PAGES = {
         </form></body></html>""",
     "/review": """<html><body><h2>Review your application</h2><button onclick="location='/thanks'">Submit application</button></body></html>""",
     "/thanks": """<html><body><h1>Thank you for applying!</h1></body></html>""",
+    "/himalayas-job": """<html><body><h1>DevOps Engineer</h1><a href="EMPLOYER/careers/123" target="_blank">Apply now</a></body></html>""",
+    "/careers/123": """<html><body><h1>DevOps Engineer at Fake Co</h1><button onclick="location='/apply1'">Apply for this job</button></body></html>""",
 }
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = PAGES.get(self.path.split("?")[0])
+        if body and "EMPLOYER" in body:      # the employer's site: same server, other host name
+            body = body.replace("EMPLOYER", f"http://localhost:{self.server.server_address[1]}")
         self.send_response(200 if body else 404)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -118,8 +122,9 @@ def test_auto_apply_walkthrough(fresh_db, site, monkeypatch):
         assert st["state"] == "submitted", st
         assert db.query_one("SELECT status FROM jobs WHERE id='fake--1'")["status"] == "applied"
         assert db.query_one("SELECT notes FROM apps WHERE id='fake--1'")["notes"] == "Sent with Auto apply"
-        saved = documents.get_profile()["answers"]["custom"]
-        assert {"q": tool["label"], "a": "Jenkins"} in saved
+        learned = {r["label"]: r for r in apply.learned_rows()}
+        assert learned[tool["label"]]["answer"] == "Jenkins"          # remembered for next time
+        assert learned[consent["label"]]["answer"] is None             # consent boxes: recorded, never auto-ticked
     finally:
         m.call(m._close)
 
@@ -168,3 +173,54 @@ def test_doc_defaults_and_list_button(fresh_db):
     page = c.get("/").text
     assert 'href="/jobs/j2/resume.docx"' in page                            # download link in the row
     assert c.get("/jobs/j2/resume.docx").status_code == 200
+
+
+def test_learned_answers_and_employer_link(fresh_db, site, monkeypatch):
+    """Second time round it answers from what it learned, and it follows a job board's link to the employer."""
+    monkeypatch.setenv("GEOCODER", "off")
+    from jobfinder import apply, documents
+
+    db = fresh_db
+    p = documents.get_profile()
+    p.update({"name": "Aaron Vail", "email": "aaron@example.com", "phone": "555-0100",
+              "experience": [{"title": "DevOps Engineer", "company": "Acme", "dates": "2019 - Present", "bullets": ["Ran CI"]}],
+              "answers": {"workAuthorized": "Yes", "custom": []}, "docDefaults": {"resume": "base", "cover": "none"}})
+    documents.save_profile(p)
+    apply.learn("What is your favorite CI tool? *", "text", [], "Jenkins")
+    db.execute("INSERT INTO jobs (id, title, company, company_slug, url, source, dedupe_key) "
+               "VALUES ('him--1', 'DevOps Engineer', 'Fake Co', 'fake', %s, 'Himalayas', 'him')", (site + "/himalayas-job",))
+    m = apply.ApplyManager()
+    try:
+        m.start("him--1")
+        st = _wait(m, {"needs_you", "ready", "error"})
+        assert st["state"] == "needs_you", st
+        assert st["url"].startswith("http://localhost:")                      # followed the link to the employer
+        labels = [u["label"] for u in st["unknown"]]
+        assert labels == [l for l in labels if "agree" in l], labels           # only the consent box is left
+        assert any("CI tool" in f and "Jenkins" in f for f in st["filled"])
+        assert apply.learned_rows()[0]["seen"] >= 1
+    finally:
+        m.call(m._close)
+
+
+def test_race_and_hispanic_variants():
+    from jobfinder import apply
+
+    base = {k: "" for k in ("first", "last", "full", "email", "phone", "address", "city", "state", "zip", "location",
+                            "country", "linkedin", "github", "website", "authorized", "sponsorship", "relocate",
+                            "clearance", "start", "salary", "heard", "gender", "veteran", "disability",
+                            "years_devops", "years_it", "company", "title", "cover_text")}
+    known = {**base, "ethnicity": "White", "saved": [], "learned": {}}
+    race_opts = ["American Indian or Alaska Native", "Asian", "White (Not Hispanic or Latino)", "Decline to self identify"]
+    ans = apply.answer_for("Race", "select", known, {}, race_opts)
+    assert apply.pick_option(ans, race_opts) == "White (Not Hispanic or Latino)"
+    assert apply.answer_for("Are you Hispanic or Latino?", "radio", known, {}, ["Yes", "No"]) == "No"
+    eth_opts = ["Hispanic or Latino", "Not Hispanic or Latino", "Decline to self-identify"]
+    assert apply.pick_option(apply.answer_for("Ethnicity", "select", known, {}, eth_opts), eth_opts) == "Not Hispanic or Latino"
+    known["ethnicity"] = "Hispanic or Latino"
+    assert apply.answer_for("Are you Hispanic/Latino?", "radio", known, {}, ["Yes", "No"]) == "Yes"
+    known["ethnicity"] = "Decline to self-identify"
+    assert apply.pick_option(apply.answer_for("Race/Ethnicity", "select", known, {}, race_opts), race_opts) == "Decline to self identify"
+    # learned answers match reworded questions
+    known.update(ethnicity="White", learned_rows=[{"label": "How many years of Terraform experience do you have?", "answer": "6"}])
+    assert apply.answer_for("Years of experience with Terraform?", "text", known, {}) == "6"

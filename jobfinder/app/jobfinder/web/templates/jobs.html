@@ -85,7 +85,7 @@
   function cell(id, d) {
     const el = out.querySelector(`.docs[data-job="${CSS.escape(id)}"]`); if (!el) return;
     el.dataset.state = d.state; const u = '/jobs/' + encodeURIComponent(id);
-    el.innerHTML = d.state === 'running' ? '<span class="pill">writing résumé…</span>'
+    el.innerHTML = d.state === 'running' ? `<span class="pill">${esc(d.step || 'writing résumé')}…</span>`
       : d.state === 'error' ? `<span class="pill warn" title="${esc(d.error)}">couldn't write it</span> <a href="${u}#docs">details</a>`
       : d.resume ? `<a href="${u}/resume.docx">Résumé</a>${d.cover ? ` · <a href="${u}/cover.docx">Cover letter</a>` : ''} · <a href="${u}#docs">edit</a>` : '';
   }

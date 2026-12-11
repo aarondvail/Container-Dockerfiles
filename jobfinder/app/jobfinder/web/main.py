@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import ai, apply, clock, db, documents, fit, geo, gmail, notify, pay, users, vault
+from .. import ai, apply, clock, db, documents, fit, geo, gmail, notify, pay, prep, users, vault
 from ..browser import SITES
 from ..logins import credentials, forget_credentials, manager, save_credentials, saved_credentials
 from ..rules import slug
@@ -172,6 +172,7 @@ def _docs_state(ids: list[str]) -> dict:
     for i in ids:
         t = documents.task(i, "package") or {}
         out[i] = {"state": t.get("state") or ("done" if i in have else "none"), "error": t.get("error", ""),
+                  "step": t.get("step", "") if t.get("state") == "running" else "",
                   "resume": i in have, "cover": bool(have.get(i, {}).get("cover"))}
     return out
 
@@ -198,6 +199,33 @@ def docs_status(ids: str = ""):
 
 
 # ---- Auto apply ---------------------------------------------------------------------------------------------
+@app.get("/profile/answers", response_class=HTMLResponse)
+def learned_page(request: Request, msg: str = ""):
+    return render(request, "learned.html", rows=apply.learned_rows(), msg=msg)
+
+
+@app.post("/profile/answers")
+async def learned_save(request: Request):
+    form = await request.form()
+    changed = 0
+    for k, key in form.items():
+        if not k.startswith("key-"):
+            continue
+        i = k[4:]
+        if form.get(f"del-{i}"):
+            db.execute("DELETE FROM learned_answers WHERE key=%s", (key,))
+            changed += 1
+            continue
+        ans = str(form.get(f"ans-{i}") or "").strip()
+        row = db.query_one("SELECT answer FROM learned_answers WHERE key=%s", (key,))
+        if row is not None and (row["answer"] or "") != ans:
+            db.execute("UPDATE learned_answers SET answer=%s, answered_at=CASE WHEN %s IS NULL THEN NULL ELSE now() END "
+                       "WHERE key=%s", (ans or None, ans or None, key))
+            changed += 1
+    return RedirectResponse(f"/profile/answers?msg=Saved ({changed} changed).", status_code=303)
+
+
+
 @app.get("/apply/{job_id}", response_class=HTMLResponse)
 def apply_page(request: Request, job_id: str):
     job = db.query_one("SELECT * FROM jobs WHERE id=%s", (job_id,))
@@ -266,7 +294,7 @@ def job_detail(request: Request, job_id: str):
     job = db.query_one("SELECT * FROM jobs WHERE id=%s", (job_id,))
     if not job:
         raise HTTPException(404)
-    tasks = {k: documents.task(job_id, k) for k in ("resume", "cover", "kit")}
+    tasks = {k: documents.task(job_id, k) for k in ("resume", "cover", "kit", "package")}
     running = any(t and t["state"] == "running" for t in tasks.values())
     return render(request, "job.html", job=job, fit_label=fit.label, app_row=db.query_one("SELECT * FROM apps WHERE id=%s", (job_id,)),
                   res=documents.get_resume(job_id), kit=documents.get_kit(job_id), tasks=tasks, running=running,
@@ -328,7 +356,8 @@ def _commute_ctx(p: dict) -> dict:
     gs = geo.settings(p)
     point = geo.locate(gs["home"], online=True) if gs["home"] else None
     return {"commute": gs, "home_found": point is not None, "defaults": list_defaults(p), "sorts": SORTS,
-            "sources": SOURCES, "doc_defaults": documents.doc_defaults(p), "ai_ready": ai.describe()["ready"]}
+            "sources": SOURCES, "doc_defaults": documents.doc_defaults(p), "ai_ready": ai.describe()["ready"],
+            "overnight": prep.settings(p), "prep_status": prep.status()}
 
 
 @app.get("/profile", response_class=HTMLResponse)
@@ -378,6 +407,8 @@ async def profile_save(request: Request):
         radius = float((form.get("commute_radius") or "").replace(",", "").strip() or 0) or None
     except ValueError:
         radius = None
+    p["overnight"] = {"enabled": form.get("ov_enabled") == "1", "minFit": form.get("ov_min_fit") or 80,
+                      "start": form.get("ov_start") or "18:00", "end": form.get("ov_end") or "06:00"}
     p["docDefaults"] = {"resume": "base" if form.get("doc_resume") == "base" else "ai",
                         "cover": "none" if form.get("doc_cover") == "none" else "ai",
                         "redo": form.get("doc_redo") == "1"}
@@ -597,8 +628,8 @@ def runs(request: Request):
 
 
 @app.post("/run")
-def run_now(request: Request):
-    request_scan("web")
+def run_now(request: Request, kind: str = Form("all")):
+    request_scan("web", kind if kind in ("jobs", "email") else "all")
     return back(request)
 
 
@@ -645,19 +676,22 @@ def save_criteria(queries: str = Form(""), exclude_words: str = Form(""), exclud
 
 
 @app.post("/settings/schedule")
-def save_schedule(cron: str = Form(...), timezone: str = Form(""),
+def save_schedule(cron: str = Form(...), timezone: str = Form(""), email_cron: str = Form(""),
                   linkedin_detail: int = Form(40), posting_checks: int = Form(40), detail_per_site: int = Form(15),
                   spacing: float = Form(1.5)):
     from croniter import croniter
 
     if not croniter.is_valid(cron.strip()):
         raise HTTPException(400, "That schedule isn't a valid cron expression (minute hour day month weekday).")
+    email_cron = email_cron.strip() or "47 7,12,18 * * *"
+    if not croniter.is_valid(email_cron):
+        raise HTTPException(400, "The Gmail schedule isn't a valid cron expression (minute hour day month weekday).")
     if timezone.strip():
         try:
             clock.parse(timezone)
         except ValueError as e:
             raise HTTPException(400, str(e))
-    db.set_setting("schedule", {"cron": cron.strip(), "timezone": timezone.strip()})
+    db.set_setting("schedule", {"cron": cron.strip(), "emailCron": email_cron, "timezone": timezone.strip()})
     db.update_setting("limits", linkedinDetailFetches=linkedin_detail, postingChecks=posting_checks,
                       detailFetchesPerSite=detail_per_site, linkedinSpacingSeconds=spacing)
     return done("schedule")

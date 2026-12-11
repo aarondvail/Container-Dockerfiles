@@ -11,27 +11,32 @@ from croniter import croniter
 
 from . import clock
 
-from . import db, notify, users
+from . import db, notify, prep, users
 from .rules import now
 from .scanner import run_scan
 
 log = logging.getLogger("jobfinder")
 
 
-def request_scan(source: str = "web") -> None:
-    db.set_setting("run_request", {"at": now().isoformat(), "by": source})
+def request_scan(source: str = "web", kind: str = "all") -> None:
+    db.set_setting("run_request", {"at": now().isoformat(), "by": source, "kind": kind})
 
 
-def _next_run(sched: dict, after: dt.datetime) -> dt.datetime:
+def _next_run(sched: dict, after: dt.datetime, key: str = "cron") -> dt.datetime:
     tz = clock.schedule_zone(sched.get("timezone"))
-    return croniter(sched.get("cron") or "31 7,12,18 * * *", after.astimezone(tz)).get_next(dt.datetime)
+    default = "47 7,12,18 * * *" if key == "emailCron" else "31 7,12,18 * * *"
+    return croniter(sched.get(key) or default, after.astimezone(tz)).get_next(dt.datetime)
 
 
 class _UserSchedule:
+    """Job sites and Gmail run on their own schedules, so job scans can run often without using Gmail's quota."""
+
     def __init__(self):
         self.sched = db.get_setting("schedule")
         self.next_at = _next_run(self.sched, now())
-        log.info("[%s] next scheduled scan at %s", users.current.get()["username"], self.next_at)
+        self.next_email = _next_run(self.sched, now(), "emailCron")
+        log.info("[%s] next job scan at %s, next Gmail check at %s", users.current.get()["username"],
+                 self.next_at, self.next_email)
 
 
 def _tick(state: _UserSchedule) -> None:
@@ -41,23 +46,33 @@ def _tick(state: _UserSchedule) -> None:
     if current != state.sched:
         state.sched = current
         state.next_at = _next_run(state.sched, now())
-        log.info("[%s] schedule changed; next scan at %s", name, state.next_at)
+        state.next_email = _next_run(state.sched, now(), "emailCron")
+        log.info("[%s] schedule changed; next job scan at %s, next Gmail check at %s", name, state.next_at, state.next_email)
     req = db.get_setting("run_request")
-    trigger = None
+    trigger, kind = None, "all"
     if req and req.get("at"):
-        trigger = req.get("by", "web")
+        trigger, kind = req.get("by", "web"), req.get("kind") or "all"
         db.set_setting("run_request", {})
-    elif now() >= state.next_at:
-        trigger = "schedule"
-        state.next_at = _next_run(state.sched, now())
+    else:
+        jobs_due, email_due = now() >= state.next_at, now() >= state.next_email
+        if jobs_due:
+            state.next_at = _next_run(state.sched, now())
+        if email_due:
+            state.next_email = _next_run(state.sched, now(), "emailCron")
+        if jobs_due or email_due:
+            trigger, kind = "schedule", ("all" if jobs_due and email_due else "jobs" if jobs_due else "email")
     if trigger:
-        log.info("[%s] scan starting (%s)", name, trigger)
-        result = run_scan(trigger)
+        log.info("[%s] scan starting (%s, %s)", name, trigger, kind)
+        result = run_scan(trigger, kind)
         log.info("[%s] scan done: %d new, %d problems", name, result["new"], len(result["problems"]))
         if trigger == "telegram" and notify.config().get("enabled"):
             notify.send_now(notify._status_text())
     notify.poll_commands(request_scan)
     notify.flush_pending()
+    try:
+        prep.tick()            # overnight résumés and cover letters (Profile -> Overnight preparation)
+    except Exception:
+        log.exception("overnight preparation failed")
 
 
 def main() -> None:

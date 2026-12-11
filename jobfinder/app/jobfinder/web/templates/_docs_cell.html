@@ -1,4 +1,4 @@
 {# Documents for one row of the Jobs list; also rendered by the page's script from /docs-status. #}
-{% if d.state == 'running' %}<span class="pill">writing résumé…</span>
+{% if d.state == 'running' %}<span class="pill">{{ d.step or 'writing résumé' }}…</span>
 {% elif d.state == 'error' %}<span class="pill warn" title="{{ d.error }}">couldn't write it</span> <a href="/jobs/{{ j.id }}#docs">details</a>
 {% elif d.resume %}<a href="/jobs/{{ j.id }}/resume.docx">Résumé</a>{% if d.cover %} · <a href="/jobs/{{ j.id }}/cover.docx">Cover letter</a>{% endif %} · <a href="/jobs/{{ j.id }}#docs">edit</a>{% endif %}

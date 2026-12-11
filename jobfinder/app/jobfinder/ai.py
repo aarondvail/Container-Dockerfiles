@@ -100,19 +100,53 @@ def _parse(text: str) -> dict:
         return json.loads(text[text.find("{"): text.rfind("}") + 1])
 
 
-def complete_json(prompt: str, max_tokens: int = 400, long: bool = False, task: str | None = None) -> dict:
+def complete_json(prompt: str, max_tokens: int = 400, long: bool = False, task: str | None = None,
+                  progress=None) -> dict:
     """Sends one prompt and returns the JSON object the model answers with. Raises on any failure.
     long=True is for writing documents: a longer timeout and a little creativity. task picks the model
-    ("writing" or "sorting"; by default writing when long, else sorting)."""
-    return _parse(_complete(prompt, max_tokens, as_json=True, long=long, task=task))
+    ("writing" or "sorting"; by default writing when long, else sorting). progress(text_so_far) is called about
+    once a second while Ollama writes (streaming costs nothing extra)."""
+    return _parse(_complete(prompt, max_tokens, as_json=True, long=long, task=task, progress=progress))
 
 
-def complete_text(prompt: str, max_tokens: int = 1200, long: bool = True, task: str | None = None) -> str:
+def complete_text(prompt: str, max_tokens: int = 1200, long: bool = True, task: str | None = None,
+                  progress=None) -> str:
     """Sends one prompt and returns the plain-text answer."""
-    return _complete(prompt, max_tokens, as_json=False, long=long, task=task).strip()
+    return _complete(prompt, max_tokens, as_json=False, long=long, task=task, progress=progress).strip()
 
 
-def _complete(prompt: str, max_tokens: int, as_json: bool, long: bool, task: str | None = None) -> str:
+def _stream_ollama(url: str, headers: dict, timeout: float, body: dict, progress) -> str:
+    """Reads Ollama's answer as it's written, reporting the text so far about once a second."""
+    import time
+
+    out, last = [], 0.0
+    body = {**body, "stream": True}
+    with httpx.stream("POST", f"{url}/api/chat", headers=headers, timeout=httpx.Timeout(timeout, read=timeout),
+                      json=body) as r:
+        if r.status_code == 404:
+            r.read()
+            if "not found" in r.text.lower():
+                raise RuntimeError(f"Ollama doesn't have the model {body['model']}: run 'ollama pull {body['model']}' on the Ollama host")
+        r.raise_for_status()
+        for line in r.iter_lines():
+            if not line.strip():
+                continue
+            part = json.loads(line)
+            if part.get("error"):
+                raise RuntimeError(f"Ollama: {part['error']}")
+            out.append((part.get("message") or {}).get("content") or "")
+            if time.monotonic() - last > 1.0:
+                last = time.monotonic()
+                try:
+                    progress("".join(out))
+                except Exception:
+                    pass
+            if part.get("done"):
+                break
+    return "".join(out)
+
+
+def _complete(prompt: str, max_tokens: int, as_json: bool, long: bool, task: str | None = None, progress=None) -> str:
     p = provider()
     if p == "ollama":
         url, model, headers, timeout = _ollama(task or ("writing" if long else "sorting"))
@@ -124,6 +158,8 @@ def _complete(prompt: str, max_tokens: int, as_json: bool, long: bool, task: str
                 "messages": [{"role": "user", "content": prompt}]}
         if as_json:
             body["format"] = "json"
+        if progress:
+            return _stream_ollama(url, headers, timeout, body, progress)
         r = httpx.post(f"{url}/api/chat", headers=headers, timeout=timeout, json=body)
         if r.status_code == 404 and "not found" in r.text.lower():
             raise RuntimeError(f"Ollama doesn't have the model {model}: run 'ollama pull {model}' on the Ollama host")

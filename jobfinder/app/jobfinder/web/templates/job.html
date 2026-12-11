@@ -12,6 +12,7 @@
     {% if job.max_salary %} · ${{ '{:,.0f}'.format(job.min_salary or job.max_salary) }}–{{ '{:,.0f}'.format(job.max_salary) }}{% if job.salary_period == 'hourly' %}/hr{% endif %}{% endif %}
     · {{ job.source }} · status <b>{{ job.status }}</b>{% if job.paused %} · paused{% endif %}</div>
   <p class="row"><a class="btn" href="{{ job.url }}" target="_blank" rel="noopener">Open posting</a>
+    <a class="btn" href="/apply/{{ job.id }}" target="_blank" rel="noopener">Auto apply</a>
     <form method="post" action="/jobs/{{ job.id }}/status" class="row">
       <button name="status" value="saved">Save</button><button name="status" value="applied">Applied</button>
       <button name="status" value="hidden">Hide</button><button name="status" value="new">Back to new</button>
@@ -42,7 +43,9 @@
 <div class="card" id="docs">
   <h2>Tailored résumé</h2>
   {% if job.partial %}<p class="small">Only a snippet of this posting is saved, so tailoring has little to go on. Paste the full description into Notes first if you can, or open the posting.</p>{% endif %}
-  {% if t_res and t_res.state == 'running' %}<div class="notice">Writing the résumé with {{ ai.writing_label }}… this page refreshes on its own. A local model can take a few minutes.</div>
+  {% set t_pkg = tasks.get('package') %}
+  {% if t_pkg and t_pkg.state == 'running' %}<div class="notice">Getting this job's documents ready{% if t_pkg.step %}: <b>{{ t_pkg.step }}</b>{% endif %}… this page refreshes on its own.</div>{% endif %}
+  {% if t_res and t_res.state == 'running' %}<div class="notice">Writing the résumé with {{ ai.writing_label }}{% if t_res.step %}: <b>{{ t_res.step }}</b>{% endif %}… this page refreshes on its own. A local model can take a few minutes.</div>
   {% elif t_res and t_res.state == 'error' %}<div class="notice bad">Tailoring failed: {{ t_res.error }}</div>{% endif %}
   {% if not has_profile %}<p>Fill in your <a href="/profile">Profile</a> first: every tailored résumé starts from it.</p>{% endif %}
   <div class="row">
@@ -91,7 +94,7 @@
 
 <div class="card" id="cover">
   <h2>Cover letter</h2>
-  {% if t_cov and t_cov.state == 'running' %}<div class="notice">Writing the cover letter with {{ ai.writing_label }}… this page refreshes on its own.</div>
+  {% if t_cov and t_cov.state == 'running' %}<div class="notice">Writing the cover letter with {{ ai.writing_label }}{% if t_cov.step %}: <b>{{ t_cov.step }}</b>{% endif %}… this page refreshes on its own.</div>
   {% elif t_cov and t_cov.state == 'error' %}<div class="notice bad">The cover letter failed: {{ t_cov.error }}</div>{% endif %}
   <div class="row">
     <form method="post" action="/jobs/{{ job.id }}/cover/draft"><button class="primary" {{ '' if ai.ready and has_profile and not (t_cov and t_cov.state == 'running') else 'disabled' }}>{{ 'Write again' if res and res.cover_letter else 'Write a cover letter' }} with AI</button></form>

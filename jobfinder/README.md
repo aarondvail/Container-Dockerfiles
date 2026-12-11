@@ -70,8 +70,24 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
     clicking and typing in the browser view), and when it can't find Next or Submit;
   - **never presses the final Submit**: you press **Submit application**. When the site confirms, the job is marked
     Applied and added to Applications.
+- **Learned answers** (Profile → Learned answers): every question Auto apply couldn't answer is kept with the answer
+  you gave, and used the next time the same or a similar question comes up. The closest choice is picked when the
+  wording differs ("White" → "White (Not Hispanic or Latino)"), and your one Race/ethnicity answer on the Profile
+  covers forms that ask it as one question or as two (Hispanic yes/no plus race). Answer waiting ones ahead of time.
+- Job boards that link out to the employer (Himalayas does) are followed to the employer's own application, including
+  a second Apply button on the employer's page.
+- **Overnight preparation** (Profile): between 6 PM and 6 AM (your hours), it writes the résumé and cover letter for
+  jobs you haven't applied to with fit 80 or more, best first, one at a time, so Auto apply starts straight away.
+- While documents are being written, the Jobs list and the job page show the part being written ("Résumé – Skills",
+  "Cover letter – Paragraph 2").
 - It handles ordinary web forms well. Sites built from custom widgets (Workday, some iCIMS forms) often need you to
   click through parts in the browser view. One Auto apply runs at a time per account; it closes after 30 idle minutes.
+
+## Schedules
+
+Settings → Schedule has two schedules: **job sites** (Himalayas, LinkedIn, Indeed, Dice and posting checks) and
+**Gmail** (job-alert emails and replies). They run separately, so job sites can be scanned often without using any of
+Gmail's API quota. **Scan now** in the top bar does both; Settings has buttons for each on its own.
 
 ## Commute radius (onsite and hybrid jobs)
 

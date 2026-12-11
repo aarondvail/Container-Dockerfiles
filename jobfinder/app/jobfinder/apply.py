@@ -173,7 +173,55 @@ def known_answers(job_id: str | None = None) -> dict:
         "years_devops": _years_since(p.get("devopsSince")), "years_it": _years_since(p.get("itSince")),
         "company": exp.get("company") or "", "title": exp.get("title") or p.get("headline") or "",
         "cover_text": (res or {}).get("cover_letter") or "", "saved": saved,
+        "learned": {r["key"]: r["answer"] for r in learned_rows() if r["answer"]},
+        "learned_rows": [r for r in learned_rows() if r["answer"]],
     }
+
+
+# ---- learned answers: every question it couldn't answer, and what you said ------------------------------------
+def learned_rows() -> list[dict]:
+    return db.query("SELECT * FROM learned_answers ORDER BY (answer IS NULL) DESC, last_seen DESC")
+
+
+def record_question(label: str, kind: str, options: list[str], job_id: str | None) -> None:
+    key = _norm(label)
+    if not key:
+        return
+    db.execute("INSERT INTO learned_answers (key, label, kind, options, last_job) VALUES (%s,%s,%s,%s,%s) "
+               "ON CONFLICT (key) DO UPDATE SET seen=learned_answers.seen+1, last_seen=now(), last_job=EXCLUDED.last_job, "
+               "options=CASE WHEN cardinality(EXCLUDED.options) > 0 THEN EXCLUDED.options ELSE learned_answers.options END",
+               (key, label[:300], kind, [str(o)[:200] for o in options or []][:60], job_id))
+
+
+def learn(label: str, kind: str, options: list[str], answer: str, job_id: str | None = None) -> None:
+    record_question(label, kind, options, job_id)
+    db.execute("UPDATE learned_answers SET answer=%s, answered_at=now() WHERE key=%s", (answer, _norm(label)))
+
+
+def _hispanic_question(key: str, options: list[str]) -> bool:
+    opts = " | ".join(options or []).lower()
+    if "not hispanic" in opts and not re.search(r"\bwhite\b|\basian\b|\bblack\b", opts):
+        return True                     # "Ethnicity: Hispanic or Latino / Not Hispanic or Latino"
+    return bool(re.search(r"hispanic|latin[oa]", key)) and not re.search(r"\brace\b", key)
+
+
+def _ethnicity_answer(key: str, options: list[str], eth: str) -> str | None:
+    """Race and Hispanic questions come as one question or two; your one Profile answer covers both."""
+    if not eth:
+        return None
+    declined = bool(re.search(r"decline|don'?t wish|prefer not", eth, re.I))
+    if _hispanic_question(key, options):
+        if declined:
+            return eth
+        hisp = bool(re.search(r"hispanic|latin", eth, re.I)) and not re.search(r"not hispanic", eth, re.I)
+        if any("not hispanic" in o.lower() for o in options or []):
+            return "Hispanic or Latino" if hisp else "Not Hispanic or Latino"
+        return "Yes" if hisp else "No"
+    if re.search(r"\brace\b|ethnic", key):
+        if declined or any(o.strip().lower() == eth.strip().lower() for o in options or []):
+            return eth
+        return re.sub(r"\s*\(not hispanic or latino\)", "", eth, flags=re.I).strip()
+    return None
 
 
 # label pattern -> key in known_answers(); first match wins
@@ -194,20 +242,27 @@ RULES = [
     (r"gender|sex\b", "gender"), (r"race|ethnic|hispanic|latino", "ethnicity"), (r"veteran", "veteran"),
     (r"disabilit", "disability"),
     (r"years.*(devops|sre|site reliability|platform|cloud|kubernetes|aws)", "years_devops"),
-    (r"(how many )?years (of )?(professional |relevant |total |it )?experience", "years_it"),
+    (r"^(how many )?(total )?years (of )?(professional |relevant |total |it |work )?experience( do you have)?$", "years_it"),
     (r"current (company|employer)|most recent (company|employer)", "company"),
     (r"current (job )?title|current (role|position)|most recent (title|role)", "title"),
     (r"cover letter", "cover_text"),
 ]
 
 
-def answer_for(label: str, kind: str, known: dict, provided: dict) -> str | None:
+def answer_for(label: str, kind: str, known: dict, provided: dict, options: list[str] | None = None) -> str | None:
     """The answer for one field, or None when it has to ask you."""
     key = _norm(label)
     if key in provided:
         return provided[key]
     if not key or SKIP_LABEL.search(key):
         return None
+    if re.search(r"hispanic|latin[oa]|\brace\b|ethnic", key) or any("hispanic" in str(o).lower() for o in options or []):
+        got = _ethnicity_answer(key, options or [], known.get("ethnicity") or "")
+        if got:
+            return got
+    learned = known.get("learned") or {}
+    if learned.get(key):
+        return learned[key]
     for pat, k in RULES:
         if re.search(pat, key):
             if k is None:
@@ -215,9 +270,11 @@ def answer_for(label: str, kind: str, known: dict, provided: dict) -> str | None
             if k == "cover_text" and kind not in ("textarea", "text"):
                 break
             v = known.get(k) or ""
-            return v or None
+            if v:
+                return v
+            break                       # nothing on your Profile for it: try your learned answers
     best, score = None, 0.0
-    for q, a in known["saved"]:
+    for q, a in [(v["label"], v["answer"]) for v in (known.get("learned_rows") or [])] + known["saved"]:
         s = _similar(label, q)
         if s > score:
             best, score = a, s
@@ -249,6 +306,12 @@ def pick_option(answer: str, options: list[str]) -> str | None:
 
 
 # ---- the browser thread ---------------------------------------------------------------------------------------
+def _host(url: str) -> str:
+    import urllib.parse
+
+    return (urllib.parse.urlsplit(url or "").hostname or "").removeprefix("www.")
+
+
 def _site_of(url: str) -> str | None:
     for site in ("linkedin", "indeed", "dice"):
         if f"{site}.com" in (url or ""):
@@ -357,20 +420,8 @@ class ApplyManager:
             s["lock"].__exit__(None, None, None)
 
     # the run (browser thread)
-    def _start(self, job_id: str):
-        job = db.query_one("SELECT id, title, company, url, source FROM jobs WHERE id=%s", (job_id,))
-        if not job:
-            return
-        placeholder = {"job_id": job_id, "job": {k: job[k] for k in ("id", "title", "company", "url")},
-                       "state": "preparing", "message": "Getting your résumé and cover letter ready…", "log": [],
-                       "touched": time.time(), "unknown": [], "filled": [], "fields": [], "shot": b""}
-        self._close()
-        self._sessions[users.schema()] = placeholder
-        try:
-            files = prepare_files(job_id)
-        except Exception as e:
-            placeholder.update(state="error", message=f"Couldn't make your résumé: {e}")
-            return
+    def _go(self, job: dict, files: dict):
+        """Browser thread: open the posting and work through the form."""
         s = self._open(job, files)
         self._set("running", f"Opening the posting{' (signed in)' if s['signed_in'] else ''}…")
         try:
@@ -463,15 +514,28 @@ class ApplyManager:
             fields = [f for f in self._scan(page) if not SKIP_LABEL.search(f["label"] or "")]
             buttons = self._buttons(page)
 
-            if s["phase"] == "entry":
-                entry = next((b for b in buttons if ENTRY.search(b["text"])), None)
-                if entry:
+            # The Apply button: on the posting, and again on an employer's own page until the form shows up.
+            # Job boards like Himalayas link out to the employer's application, so links are followed in place.
+            # Once any form field has been seen, Apply-like buttons are never clicked again (they may be the submit).
+            entry = next((b for b in buttons if ENTRY.search(b["text"])), None)
+            if entry and not s.get("seen_fields") and s.get("entries", 0) < 3 and (s["phase"] == "entry" or not fields):
+                s["entries"] = s.get("entries", 0) + 1
+                href = entry.get("href") or ""
+                if entry["tag"] == "a" and href.startswith("http") and _host(href) != _host(page.url):
+                    self._set("running", f"Following “{entry['text']}” to {_host(href)}…")
+                    try:
+                        page.goto(href, wait_until="domcontentloaded", timeout=45000)
+                    except Exception:
+                        self._click(page, entry, "data-jfb")
+                else:
                     self._set("running", f"Clicking “{entry['text']}”…")
                     self._click(page, entry, "data-jfb")
-                    s["phase"] = "form"
-                    page.wait_for_timeout(2500)
-                    continue
-                s["phase"] = "form"     # no Apply button: assume the form is already here
+                s["phase"] = "form"
+                page.wait_for_timeout(2500)
+                continue
+            s["phase"] = "form"
+            if fields:
+                s["seen_fields"] = True
 
             if any(f["kind"] == "password" for f in fields):
                 return self._set("needs_you", "The site wants you to sign in or create an account. Do that in the browser "
@@ -503,7 +567,8 @@ class ApplyManager:
                     elif ans is not None:
                         self._fill(page, f, ans)
                     continue
-                ans = answer_for(f["label"], f["kind"], known, s["provided"])
+                ans = answer_for(f["label"], f["kind"], known, s["provided"],
+                                 [o["label"] if isinstance(o, dict) else o for o in f.get("options") or []])
                 if ans is not None and self._fill(page, f, ans):
                     filled.append(f"{f['label'][:60]}: {ans[:60]}")
                 elif f["required"]:
@@ -511,6 +576,10 @@ class ApplyManager:
             s["filled"] = (s["filled"] + filled)[-60:]
             s["fields"] = fields
             if unknown:
+                for f in unknown:
+                    if f["kind"] != "file":
+                        record_question(f["label"] or f.get("name") or "", f["kind"],
+                                        [o["label"] if isinstance(o, dict) else o for o in f.get("options") or []], s["job_id"])
                 s["unknown"] = [{"id": f["id"], "frame": f["frame"], "kind": f["kind"], "label": f["label"] or f.get("name") or "(no label)",
                                  "options": [o["label"] if isinstance(o, dict) else o for o in f.get("options") or []]}
                                 for f in unknown]
@@ -558,7 +627,6 @@ class ApplyManager:
         s["touched"] = time.time()
         page = s["page"]
         by_id = {u["id"]: u for u in s.get("unknown") or []}
-        keep = []
         for fid, value in answers.items():
             u = by_id.get(fid)
             if not u or value in (None, ""):
@@ -572,13 +640,7 @@ class ApplyManager:
                         f["options"] = g["options"]
             self._fill(page, f, value)
             if fid in remember and u["kind"] not in ("file", "checkbox"):
-                keep.append({"q": u["label"], "a": value})
-        if keep:
-            p = documents.get_profile()
-            custom = p.setdefault("answers", {}).setdefault("custom", [])
-            have = {_norm(x.get("q", "")) for x in custom}
-            custom += [k for k in keep if _norm(k["q"]) not in have]
-            documents.save_profile(p)
+                learn(u["label"], u["kind"], u["options"], value, s["job_id"])
         self._advance()
 
     def _submit(self):
@@ -653,7 +715,28 @@ class ApplyManager:
 
     # public (any thread)
     def start(self, job_id: str) -> None:
-        self.submit(self._start, job_id)
+        """Documents are made on their own thread (a local model can take minutes), then the browser takes over."""
+        job = db.query_one("SELECT id, title, company, url, source FROM jobs WHERE id=%s", (job_id,))
+        if not job:
+            return
+        self.call(self._close)
+        placeholder = {"job_id": job_id, "job": {k: job[k] for k in ("id", "title", "company", "url")},
+                       "state": "preparing", "message": "Getting your résumé and cover letter ready…", "log": [],
+                       "touched": time.time(), "unknown": [], "filled": [], "fields": [], "shot": b""}
+        self._sessions[users.schema()] = placeholder
+        ctx = contextvars.copy_context()
+
+        def prep():
+            documents._reporter.set(lambda step: placeholder.update(message=f"Getting your documents ready: {step}…"))
+            try:
+                files = prepare_files(job_id)
+            except Exception as e:
+                placeholder.update(state="error", message=f"Couldn't make your résumé: {e}")
+                return
+            if self._sessions.get(users.schema()) is placeholder:      # not stopped meanwhile
+                self.submit(self._go, job, files)
+
+        threading.Thread(target=lambda: ctx.run(prep), name="apply-prepare", daemon=True).start()
 
     def answer(self, answers: dict, remember: set) -> None:
         self.submit(self._answer, answers, remember)
@@ -675,7 +758,7 @@ class ApplyManager:
             return self.call(self._status, timeout=20)
         except concurrent.futures.TimeoutError:
             s = self.session or {}
-            return {"state": s.get("state", "busy"), "message": "Working…", "job_id": s.get("job_id"), "job": s.get("job"),
+            return {"state": s.get("state", "busy"), "message": s.get("message") or "Working…", "job_id": s.get("job_id"), "job": s.get("job"),
                     "unknown": [], "filled": s.get("filled", []), "log": s.get("log", [])}
 
     def screenshot(self) -> bytes:

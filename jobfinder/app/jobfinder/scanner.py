@@ -30,8 +30,10 @@ ON CONFLICT (id) DO NOTHING
 
 
 class Scan:
-    def __init__(self, trigger: str = "schedule"):
+    def __init__(self, trigger: str = "schedule", kind: str = "all"):
+        """kind: 'jobs' = job sites only, 'email' = Gmail only (job-alert emails and replies), 'all' = both."""
         self.trigger = trigger
+        self.kind = kind if kind in ("jobs", "email") else "all"
         self.crit = db.get_setting("criteria")
         self.limits = db.get_setting("limits")
         self.problems: list[str] = []
@@ -307,20 +309,24 @@ class Scan:
 
     # ---- run ---------------------------------------------------------------------------------------
     def run(self) -> dict:
-        run_id = db.query_one("INSERT INTO runs (trigger) VALUES (%s) RETURNING id", (self.trigger,))["id"]
+        label = self.trigger if self.kind == "all" else f"{self.trigger} ({'job sites' if self.kind == 'jobs' else 'Gmail'})"
+        run_id = db.query_one("INSERT INTO runs (trigger) VALUES (%s) RETURNING id", (label,))["id"]
+        do_jobs, do_email = self.kind in ("all", "jobs"), self.kind in ("all", "email")
         last = db.query_one("SELECT started_at FROM runs WHERE id < %s AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1", (run_id,))
         saved = db.query("SELECT * FROM saved_searches WHERE enabled ORDER BY id")
         by_site = {s: [x for x in saved if x["site"] == s] for s in ("linkedin", "indeed", "dice")}
         steps = []
         with Browsers() as b:
-            if self.crit["sources"].get("himalayas"):
+            if do_jobs and self.crit["sources"].get("himalayas"):
                 steps.append(("Himalayas", self.run_himalayas))
-            steps.append(("LinkedIn", lambda: self.run_linkedin(b, by_site["linkedin"])))
-            if self.crit["sources"].get("indeed") or by_site["indeed"]:
+            if do_jobs:
+                steps.append(("LinkedIn", lambda: self.run_linkedin(b, by_site["linkedin"])))
+            if do_jobs and (self.crit["sources"].get("indeed") or by_site["indeed"]):
                 steps.append(("Indeed", lambda: self.run_browser_site(b, "indeed", by_site["indeed"])))
-            if self.crit["sources"].get("dice") or by_site["dice"]:
+            if do_jobs and (self.crit["sources"].get("dice") or by_site["dice"]):
                 steps.append(("Dice", lambda: self.run_browser_site(b, "dice", by_site["dice"])))
-            steps.append(("Job-alert emails", self.run_alerts))
+            if do_email:
+                steps.append(("Job-alert emails", self.run_alerts))
             for name, fn in steps:
                 try:
                     fn()
@@ -343,14 +349,16 @@ class Scan:
             except Exception as e:
                 log.error(traceback.format_exc())
                 self.problem(f"Saving new roles failed: {e}")
-            with contextlib.suppress(Exception):
-                self.check_postings(b)
-        try:
-            followups.scan(self.stats, self.problems)
-        except Exception as e:
-            log.error(traceback.format_exc())
-            self.problem(f"Checking replies in Gmail failed: {e}" if isinstance(e, gmail.GmailError)
-                         else f"Checking replies in Gmail failed: {e.__class__.__name__}: {str(e)[:160]}")
+            if do_jobs:
+                with contextlib.suppress(Exception):
+                    self.check_postings(b)
+        if do_email:
+            try:
+                followups.scan(self.stats, self.problems)
+            except Exception as e:
+                log.error(traceback.format_exc())
+                self.problem(f"Checking replies in Gmail failed: {e}" if isinstance(e, gmail.GmailError)
+                             else f"Checking replies in Gmail failed: {e.__class__.__name__}: {str(e)[:160]}")
         since = last["started_at"] if last else now() - dt.timedelta(days=1)
         overdue_now = db.query(
             "SELECT company, action, summary, due_at FROM followups WHERE status='open' AND kind <> 'rejection' "
@@ -406,5 +414,5 @@ class Scan:
             notify.notify("runProblems", "⚠️ <b>Scan problems</b>\n" + "\n".join(f"• {esc(p)}" for p in self.problems))
 
 
-def run_scan(trigger: str = "schedule") -> dict:
-    return Scan(trigger).run()
+def run_scan(trigger: str = "schedule", kind: str = "all") -> dict:
+    return Scan(trigger, kind).run()

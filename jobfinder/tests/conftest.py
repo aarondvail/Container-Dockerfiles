@@ -42,3 +42,35 @@ def admin_client(fresh_db):
     from jobfinder.web.main import app
 
     return login(TestClient(app))
+
+
+@pytest.fixture(autouse=True)
+def _stream_uses_post_fakes(monkeypatch):
+    """Tests fake Ollama with httpx.post; writing now streams, so route httpx.stream through the same fake."""
+    import json
+
+    import httpx
+
+    class _Stream:
+        def __init__(self, url, kw):
+            body = {**(kw.get("json") or {}), "stream": False}
+            self.r = httpx.post(url, headers=kw.get("headers"), timeout=kw.get("timeout"), json=body)
+            self.status_code = self.r.status_code
+            self.text = self.r.text
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return self.r.content
+
+        def raise_for_status(self):
+            self.r.raise_for_status()
+
+        def iter_lines(self):
+            yield json.dumps({"message": self.r.json().get("message") or {}, "done": True})
+
+    monkeypatch.setattr(httpx, "stream", lambda method, url, **kw: _Stream(url, kw))

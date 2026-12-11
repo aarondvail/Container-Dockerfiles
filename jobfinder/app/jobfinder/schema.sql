@@ -42,6 +42,19 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS fit_why TEXT[] NOT NULL DEFAULT '{}';
 -- added later: miles from your home (Profile -> Commute) for onsite/hybrid jobs; geo_done = looked up already
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS distance_mi NUMERIC;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS geo_done BOOLEAN NOT NULL DEFAULT FALSE;
+-- Questions Auto apply couldn't answer, and the answers you gave (Profile -> Learned answers)
+CREATE TABLE IF NOT EXISTS learned_answers (
+    key         TEXT PRIMARY KEY,          -- the question, normalized
+    label       TEXT NOT NULL,
+    kind        TEXT NOT NULL DEFAULT 'text',
+    options     TEXT[] NOT NULL DEFAULT '{}',
+    answer      TEXT,                      -- NULL = still waiting for your answer
+    seen        INTEGER NOT NULL DEFAULT 1,
+    last_job    TEXT,
+    first_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    answered_at TIMESTAMPTZ
+);
 CREATE TABLE IF NOT EXISTS geocache (
     query  TEXT PRIMARY KEY,           -- a job location the bundled town list didn't have, looked up once online
     lat    DOUBLE PRECISION,           -- NULL = not found

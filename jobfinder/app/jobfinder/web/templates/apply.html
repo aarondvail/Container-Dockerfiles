@@ -60,7 +60,8 @@
       {% if u.kind not in ('file', 'checkbox') %}<label class="inline small"><input type="checkbox" name="rem-{{ u.id }}" value="1" checked> Save to my standard answers</label>{% endif %}
     </div>
     {% endfor %}
-    <div class="row"><button class="primary">Fill these in and continue</button></div>
+    <div class="row"><button class="primary">Fill these in and continue</button>
+      <a class="small" href="/profile/answers" target="_blank" rel="noopener">All learned answers</a></div>
   </form>
   {% endif %}
 

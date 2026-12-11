@@ -16,7 +16,8 @@ DEFAULT_SETTINGS = {
         "remoteOnly": True,       # phrase searches ask the sites for remote roles
     },
     "schedule": {
-        "cron": "31 7,12,18 * * *",   # minute hour day month weekday
+        "cron": "31 7,12,18 * * *",   # job sites (minute hour day month weekday)
+        "emailCron": "47 7,12,18 * * *",   # Gmail: job-alert emails and replies (kept apart to spare Gmail's quota)
         "timezone": "",                 # blank: server time zone (TIMEZONE in the env file)
     },
     "limits": {

@@ -37,6 +37,11 @@
     (≈ ${{ '{:,.2f}'.format(floor / 2080) }}/hr).{% else %}No base salary set, so no jobs are hidden for pay.{% endif %}</p>
 </div>
 
+<div class="card">
+  <p style="margin:0"><b><a href="/profile/answers">Learned answers</a></b> <span class="small">· the questions Auto apply
+    has asked you, and your answers. Answer waiting ones ahead of time to speed up applications.</span></p>
+</div>
+
 <div class="card" id="docdefaults">
   <h2>Résumé and cover letter defaults</h2>
   <p class="small">Used by the <b>Résumé</b> button on the Jobs list and by Auto apply. On a job's own page you can still
@@ -55,6 +60,21 @@
     <label class="inline" style="align-self:end"><input type="checkbox" name="doc_redo" value="1" {{ 'checked' if doc_defaults.redo }}>
       Write new ones even when a job already has them</label>
   </div>
+</div>
+
+<div class="card" id="overnight">
+  <h2>Overnight preparation</h2>
+  <p class="small">During these hours Job Finder writes the résumé and cover letter (the way the defaults above say) for
+    jobs you haven't applied to that fit at least this well, best fit first, one at a time, so Auto apply can start
+    straight away. Only jobs that show on your Jobs list count (pay floor and commute radius apply).</p>
+  <div class="grid">
+    <label class="inline" style="align-self:end"><input type="checkbox" name="ov_enabled" value="1" {{ 'checked' if overnight.enabled }}> Turned on</label>
+    <label>Fit at least<input name="ov_min_fit" type="number" min="0" max="100" step="5" value="{{ overnight.minFit }}" style="width:100%"></label>
+    <label>From<input name="ov_start" type="time" value="{{ overnight.start }}" style="width:100%"></label>
+    <label>Until<input name="ov_end" type="time" value="{{ overnight.end }}" style="width:100%"></label>
+  </div>
+  <p class="small">{% if overnight.enabled %}{{ prep_status.ready }} well-fitting job{{ 's' if prep_status.ready != 1 }} already have documents;
+    {{ prep_status.waiting }} still waiting{% if prep_status.now %} (working on them now){% endif %}.{% else %}Turned off.{% endif %}</p>
 </div>
 
 <div class="card" id="defaults">

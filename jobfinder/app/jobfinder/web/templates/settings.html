@@ -206,14 +206,21 @@
 
 <div class="card" id="schedule">
   <h2>Schedule and limits</h2>
+  <div class="row" style="margin-bottom:8px">
+    <form method="post" action="/run"><input type="hidden" name="kind" value="jobs"><button>Scan job sites now</button></form>
+    <form method="post" action="/run"><input type="hidden" name="kind" value="email"><button>Check Gmail now</button></form>
+  </div>
   <form method="post" action="/settings/schedule">
     <div class="row">
-      <label>Scan schedule (cron: minute hour day month weekday) <input name="cron" value="{{ sched.cron }}"></label>
+      <label>Job sites (cron: minute hour day month weekday) <input name="cron" value="{{ sched.cron }}"></label>
+      <label>Gmail: job-alert emails and replies <input name="email_cron" value="{{ sched.emailCron }}"></label>
       <label>Time zone <input name="timezone" value="{{ '' if sched.timezone == 'America/New_York' else sched.timezone }}" placeholder="server's"></label>
     </div>
     <p class="small">Server time: {{ clock.describe() }}, set by <code>TIMEZONE</code> in JobFinder.env. Leave the time zone box
       empty to run the schedule on server time, or enter another (ET, EDT, EST, UTC, America/Chicago…).</p>
-    <p class="small">Example: <code>31 7,12,18 * * *</code> runs at 7:31, 12:31 and 18:31; <code>0 */4 * * 1-5</code> every 4 hours on weekdays.</p>
+    <p class="small">Example: <code>31 7,12,18 * * *</code> runs at 7:31, 12:31 and 18:31; <code>0 */2 * * *</code> every 2 hours;
+      <code>0 */4 * * 1-5</code> every 4 hours on weekdays. Job sites and Gmail run separately, so scanning job sites
+      often doesn't use any of Gmail's quota. <b>Scan now</b> in the top bar does both.</p>
     <div class="row">
       <label>LinkedIn job pages per scan <input type="number" name="linkedin_detail" value="{{ limits.linkedinDetailFetches }}" style="width:70px"></label>
       <label>Seconds between LinkedIn requests <input type="number" step="0.5" name="spacing" value="{{ limits.linkedinSpacingSeconds }}" style="width:70px"></label>

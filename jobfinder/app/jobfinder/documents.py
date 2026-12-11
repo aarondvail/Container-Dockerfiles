@@ -232,6 +232,47 @@ def save_resume(job_id: str, resume: dict | None = None, cover: str | None = Non
         _write_copy(job_id, f"Cover letter - {name}", lambda: text_docx("Cover letter", cover))
 
 
+# ---- progress: which part is being written ("Résumé – Skills", "Cover letter – Paragraph 2") ------------------
+_reporter: contextvars.ContextVar = contextvars.ContextVar("doc_progress", default=None)
+RESUME_PARTS = [("headline", "Headline"), ("summary", "Summary"), ("skills", "Skills"), ("experience", "Experience"),
+                ("earlier", "Earlier roles"), ("projects", "Projects"), ("certifications", "Certifications"),
+                ("education", "Education"), ("matched", "Checking the match"), ("gaps", "Checking the match")]
+
+
+def report(step: str) -> None:
+    cb = _reporter.get()
+    if cb:
+        try:
+            cb(step)
+        except Exception:
+            pass
+
+
+def resume_step(text: str) -> str:
+    """The résumé section the model is writing, from its JSON so far."""
+    pos, label = -1, "Starting"
+    for key, name in RESUME_PARTS:
+        i = text.rfind(f'"{key}"')
+        if i > pos:
+            pos, label = i, name
+    if label == "Experience":
+        n = text[pos:].count('"company"')
+        label = f"Experience (role {max(1, n)})"
+    return f"Résumé – {label}"
+
+
+def cover_step(text: str) -> str:
+    t = text.strip()
+    if not t:
+        return "Cover letter – Starting"
+    if re.search(r"\n\s*(sincerely|best regards|kind regards|regards|thank you|respectfully),?\s*", t, re.I):
+        return "Cover letter – Closing"
+    paras = [x for x in re.split(r"\n\s*\n", t) if x.strip()]
+    if len(paras) <= 1 and re.match(r"^(dear|hello|hi|to whom)", t, re.I):
+        return "Cover letter – Heading"
+    return f"Cover letter – Paragraph {max(1, len(paras) - (1 if re.match(r'^(dear|hello|hi|to whom)', t, re.I) else 0))}"
+
+
 def resume_from_ai(p: dict, out: dict) -> dict:
     return {"name": p.get("name") or "", "contact": [x for x in (p.get("location"), p.get("phone"), p.get("email")) if x],
             "headline": out.get("headline") or p.get("headline") or "", "summary": out.get("summary") or "",
@@ -248,7 +289,10 @@ def tailor(job_id: str) -> None:
     p, j = get_profile(), _job(job_id)
     if not has_profile():
         raise ValueError("Fill in your profile first: tailoring starts from it.")
-    out = ai.complete_json(tailor_prompt(p, j), max_tokens=3500, long=True, task="writing")
+    report("Résumé – Starting")
+    out = ai.complete_json(tailor_prompt(p, j), max_tokens=3500, long=True, task="writing",
+                           progress=lambda t: report(resume_step(t)))
+    report("Résumé – Saving")
     if not isinstance(out, dict) or not isinstance(out.get("experience"), list) or not out.get("summary"):
         raise ValueError("The model's answer was missing parts of the résumé. Try again, or use a larger model.")
     save_resume(job_id, resume_from_ai(p, out), source="ai")
@@ -259,7 +303,9 @@ def draft_cover(job_id: str) -> None:
     resume = r["resume"] if r else base_resume(p)
     if not r:
         save_resume(job_id, resume, source="base")
-    letter = ai.complete_text(cover_prompt(p, j, resume), max_tokens=900, task="writing")
+    report("Cover letter – Starting")
+    letter = ai.complete_text(cover_prompt(p, j, resume), max_tokens=900, task="writing",
+                              progress=lambda t: report(cover_step(t)))
     if len(letter) < 80:
         raise ValueError("The model's letter came back empty. Try again.")
     save_resume(job_id, cover=letter)
@@ -288,6 +334,7 @@ def package(job_id: str) -> None:
         if d["resume"] == "ai" and ai_ready:
             tailor(job_id)
         elif not have:
+            report("Résumé – Copying your base résumé")
             save_resume(job_id, base_resume(get_profile()), source="base")
     have = get_resume(job_id)
     if d["cover"] == "ai" and ai_ready and (d["redo"] or not (have and have.get("cover_letter"))):
@@ -349,6 +396,7 @@ def start(job_id: str, kind: str, *args) -> bool:
     ctx = contextvars.copy_context()
 
     def run():
+        _reporter.set(lambda step: _tasks[key].update(step=step))
         try:
             fn(job_id, *args)
             _tasks[key].update(state="done")
