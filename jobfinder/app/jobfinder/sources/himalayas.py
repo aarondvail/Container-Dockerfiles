@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import urllib.parse
 
 from ..rules import html_to_text, normalize_type, slug
@@ -80,3 +81,33 @@ def check_posting(client, url: str, throttle: Throttle) -> str:
     if "no longer accepting" in text or "this job has expired" in text or "job is closed" in text:
         return "gone"
     return "open"
+
+
+# ---- the employer's own application link ----------------------------------------------------------------------
+# The API's applicationLink is the Himalayas page. Himalayas only shows where to apply to someone signed in to
+# Himalayas (signed out, "Apply now" goes to its sign-up page), so this reads it with your saved Himalayas sign-in.
+_LINKS_JS = r"""
+() => [...document.querySelectorAll('a[href]')].map(a => {
+  let host = ''; try { host = new URL(a.href).hostname } catch (e) {}
+  return {href: a.href, host, text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim(),
+          dialog: !!a.closest('[role="dialog"], dialog, [class*="modal" i]')};
+})
+"""
+_SOCIAL = re.compile(r"(^|\.)(twitter|x|facebook|instagram|youtube|tiktok|glassdoor|crunchbase)\.com$|"
+                     r"linkedin\.com$|(^|\.)himalayas\.app$|google\.com$|apple\.com$", re.I)
+SIGNUP = re.compile(r"himalayas\.app/(signup|login)", re.I)
+
+
+def employer_link(page, board_url: str) -> tuple[str | None, str]:
+    """(link, why) from a Himalayas job page in a signed-in browser. why is 'signed_out', 'none' or ''."""
+    sep = "&" if "?" in board_url else "?"
+    page.goto(board_url.split("#")[0] + f"{sep}showModal=true", wait_until="domcontentloaded", timeout=45000)
+    page.wait_for_timeout(2500)
+    if SIGNUP.search(page.url):
+        return None, "signed_out"
+    links = [l for l in page.evaluate(_LINKS_JS) if l["host"] and not _SOCIAL.search(l["host"])
+             and l["href"].startswith("http")]
+    pick = (next((l for l in links if l["dialog"] and re.search(r"apply", l["text"], re.I)), None)
+            or next((l for l in links if re.search(r"apply|company (site|website)|application", l["text"], re.I)), None)
+            or next((l for l in links if l["dialog"]), None))
+    return (pick["href"], "") if pick else (None, "none")

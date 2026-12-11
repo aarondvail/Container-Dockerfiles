@@ -313,9 +313,25 @@ def _host(url: str) -> str:
 
 
 def _site_of(url: str) -> str | None:
-    for site in ("linkedin", "indeed", "dice"):
-        if f"{site}.com" in (url or ""):
+    """The job site whose saved sign-in Auto apply uses for this link (Settings -> Site sign-ins)."""
+    for site, host in (("linkedin", "linkedin.com"), ("indeed", "indeed.com"), ("dice", "dice.com"),
+                       ("himalayas", "himalayas.app")):
+        if host in (url or ""):
             return site
+    return None
+
+
+CAPTCHA_FRAME = re.compile(r"challenges\.cloudflare\.com|turnstile|recaptcha|hcaptcha|arkoselabs|funcaptcha", re.I)
+
+
+def human_check(page) -> str | None:
+    """A human check on the page, including the checkbox kinds that live in their own frame."""
+    found = challenge_on(page)
+    if found:
+        return found
+    for fr in page.frames:
+        if CAPTCHA_FRAME.search(fr.url or ""):
+            return "a human-verification checkbox"
     return None
 
 
@@ -423,9 +439,26 @@ class ApplyManager:
     def _go(self, job: dict, files: dict):
         """Browser thread: open the posting and work through the form."""
         s = self._open(job, files)
-        self._set("running", f"Opening the posting{' (signed in)' if s['signed_in'] else ''}…")
+        url = job["url"]
+        if "himalayas.app/" in url:
+            # An older Himalayas job still on its Himalayas link: read the employer's link with your Himalayas sign-in.
+            from .sources import himalayas
+
+            self._set("running", "Finding the employer's application link on Himalayas…")
+            try:
+                link, why = himalayas.employer_link(s["page"], url) if s["signed_in"] else (None, "signed_out")
+            except Exception:
+                link, why = None, "none"
+            if link:
+                db.execute("UPDATE jobs SET board_url=url, url=%s, link_checked_at=now() WHERE id=%s", (link, job["id"]))
+                url = link
+            elif why == "signed_out":
+                return self._set("needs_you", "Himalayas only shows where to apply when you're signed in, and Job Finder's "
+                                 "Himalayas sign-in isn't working. Sign in again under Settings → Site sign-ins → Himalayas "
+                                 "(importing your browser's cookies works), then press Continue.")
+        self._set("running", f"Opening the posting{' (signed in)' if s['signed_in'] and url == job['url'] else ''}…")
         try:
-            s["page"].goto(job["url"], wait_until="domcontentloaded", timeout=45000)
+            s["page"].goto(url, wait_until="domcontentloaded", timeout=45000)
             s["page"].wait_for_timeout(2500)
         except Exception as e:
             self._set("needs_you", f"The posting didn't load ({e.__class__.__name__}). Open it in the view or try again.")
@@ -508,9 +541,15 @@ class ApplyManager:
                 pass
             if s["phase"] == "form" and DONE.search(body):
                 return self._submitted()
-            check = challenge_on(page)
+            check = human_check(page)
             if check:
-                return self._set("needs_you", f"The site is showing {check}. Do it in the browser view below, then press Continue.")
+                return self._set("needs_you", f"The site is showing {check}. These checks are built to turn away automated "
+                                 "browsers like this one, so clicking it here usually does nothing, and Job Finder doesn't try "
+                                 "to get around them. Finish this application in your own browser (open the posting with the "
+                                 "link at the top; your résumé is on the job's page), or press Continue if the check clears.")
+            if "himalayas.app/signup" in page.url or "himalayas.app/login" in page.url:
+                return self._set("needs_you", "Himalayas wants you signed in before it shows where to apply. Sign in under "
+                                 "Settings → Site sign-ins → Himalayas (importing your browser's cookies works), then start again.")
             fields = [f for f in self._scan(page) if not SKIP_LABEL.search(f["label"] or "")]
             buttons = self._buttons(page)
 

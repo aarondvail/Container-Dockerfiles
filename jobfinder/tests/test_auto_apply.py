@@ -224,3 +224,69 @@ def test_race_and_hispanic_variants():
     # learned answers match reworded questions
     known.update(ethnicity="White", learned_rows=[{"label": "How many years of Terraform experience do you have?", "answer": "6"}])
     assert apply.answer_for("Years of experience with Terraform?", "text", known, {}) == "6"
+
+
+def test_himalayas_employer_link(site):
+    """With a signed-in page, the employer's link is read from Himalayas' apply pop-up (not social links)."""
+    from playwright.sync_api import sync_playwright
+
+    from jobfinder.sources import himalayas
+
+    PAGES["/companies/fake/jobs/devops"] = """<html><body><a href="https://twitter.com/fake">Twitter</a>
+        <div role="dialog"><h2>Apply</h2><a href="EMPLOYER/careers/123">Apply on company website</a></div></body></html>"""
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        page = b.new_page()
+        link, why = himalayas.employer_link(page, site + "/companies/fake/jobs/devops?utm_source=api")
+        b.close()
+    assert link.startswith("http://localhost:") and link.endswith("/careers/123") and why == ""
+    assert himalayas.SIGNUP.search("https://himalayas.app/signup/talent?redirect=%2Fcompanies")
+
+
+def test_scan_swaps_himalayas_links(fresh_db, monkeypatch):
+    from jobfinder import logins, scanner
+    from jobfinder.sources import himalayas
+
+    db = fresh_db
+    db.execute("INSERT INTO jobs (id, title, company, company_slug, url, source, dedupe_key, fit) VALUES "
+               "('h1','DevOps','Co','co','https://himalayas.app/companies/co/jobs/devops?utm_source=api','Himalayas','h1',90),"
+               "('h2','SRE','Co2','co2','https://himalayas.app/companies/co2/jobs/sre?utm_source=api','Himalayas','h2',70)")
+    monkeypatch.setattr(logins, "login_rows", lambda: {"himalayas": {"enabled": True}})
+    links = {"devops": ("https://boards.greenhouse.io/co/jobs/1", ""), "sre": (None, "none")}
+    monkeypatch.setattr(himalayas, "employer_link", lambda page, url: links["devops" if "devops" in url else "sre"])
+
+    class FakeCtx:
+        def new_page(self):
+            return type("P", (), {"close": lambda self: None})()
+
+    class FakeBrowsers:
+        def signed_in(self, site):
+            return FakeCtx()
+
+    scanner.Scan("test").himalayas_links(FakeBrowsers())
+    r1 = db.query_one("SELECT url, board_url FROM jobs WHERE id='h1'")
+    assert r1["url"] == "https://boards.greenhouse.io/co/jobs/1" and r1["board_url"].startswith("https://himalayas.app/")
+    r2 = db.query_one("SELECT url, board_url, link_checked_at FROM jobs WHERE id='h2'")
+    assert r2["board_url"] is None and r2["link_checked_at"] is not None           # not retried for 3 days
+    # signed out: one clear problem, links untouched
+    db.execute("UPDATE jobs SET link_checked_at=NULL WHERE id='h2'")
+    links["sre"] = (None, "signed_out")
+    s = scanner.Scan("test")
+    s.himalayas_links(FakeBrowsers())
+    assert any("Himalayas sign-in has ended" in p for p in s.problems)
+
+
+def test_checkbox_human_check_is_reported():
+    from jobfinder import apply
+
+    class Fr:
+        def __init__(self, url): self.url = url
+
+    class Page:
+        url = "https://jobs.example.com/apply"
+        frames = [Fr("https://jobs.example.com/apply"), Fr("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile")]
+        def title(self): return "Apply"
+        def evaluate(self, js): return "Apply for DevOps Engineer"
+
+    assert apply.human_check(Page()) == "a human-verification checkbox"
+    assert apply._site_of("https://himalayas.app/companies/x/jobs/y") == "himalayas"

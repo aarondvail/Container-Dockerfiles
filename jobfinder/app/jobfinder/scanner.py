@@ -260,11 +260,47 @@ class Scan:
                     self.stats["watched"].append(j)
                 self.stats["new_jobs"].append(j)
 
+    def himalayas_links(self, b: Browsers, limit: int = 25):
+        """Swaps Himalayas links for the employer's own application link (needs your Himalayas sign-in)."""
+        if not logins.login_rows().get("himalayas", {}).get("enabled"):
+            return
+        rows = db.query("""SELECT id, url FROM jobs WHERE source='Himalayas' AND board_url IS NULL
+                             AND url LIKE 'https://himalayas.app/%%' AND status IN ('new','saved')
+                             AND (link_checked_at IS NULL OR link_checked_at < now() - interval '3 days')
+                           ORDER BY fit DESC NULLS LAST, found_at DESC LIMIT %s""", (limit,))
+        if not rows:
+            return
+        try:
+            page = b.signed_in("himalayas").new_page()
+        except LoginInProgress:
+            return
+        found = 0
+        try:
+            for r in rows:
+                try:
+                    link, why = himalayas.employer_link(page, r["url"])
+                except Exception as e:
+                    log.info("Himalayas apply link for %s: %s", r["id"], e)
+                    continue
+                if why == "signed_out":
+                    self.problem("Himalayas jobs keep their Himalayas link: your Himalayas sign-in has ended. Sign in again "
+                                 "under Settings → Site sign-ins (importing your browser's cookies works).")
+                    break
+                if link:
+                    db.execute("UPDATE jobs SET board_url=url, url=%s, link_checked_at=now() WHERE id=%s", (link, r["id"]))
+                    found += 1
+                else:
+                    db.execute("UPDATE jobs SET link_checked_at=now() WHERE id=%s", (r["id"],))
+        finally:
+            with contextlib.suppress(Exception):
+                page.close()
+        log.info("Himalayas: employer links for %d of %d jobs", found, len(rows))
+
     # ---- stored postings ------------------------------------------------------------------------
     def check_postings(self, b: Browsers):
         limit = int(self.limits.get("postingChecks", 40))
         rows = db.query(
-            """SELECT id, url, source, status, paused, paused_at FROM jobs
+            """SELECT id, COALESCE(board_url, url) AS url, source, status, paused, paused_at FROM jobs
                WHERE status IN ('new','saved','applied') AND source IN ('LinkedIn','Himalayas','Dice')
                  AND (paused OR last_checked_at IS NULL OR last_checked_at < now() - interval '20 hours')
                ORDER BY paused DESC, last_checked_at NULLS FIRST LIMIT %s""", (limit,))
@@ -346,6 +382,8 @@ class Scan:
                 self.store(chosen)
                 with contextlib.suppress(Exception):
                     geo.refresh(online=True)   # miles from home for onsite/hybrid jobs (Profile -> Commute)
+                if do_jobs:
+                    self.himalayas_links(b)
             except Exception as e:
                 log.error(traceback.format_exc())
                 self.problem(f"Saving new roles failed: {e}")

@@ -42,6 +42,10 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS fit_why TEXT[] NOT NULL DEFAULT '{}';
 -- added later: miles from your home (Profile -> Commute) for onsite/hybrid jobs; geo_done = looked up already
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS distance_mi NUMERIC;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS geo_done BOOLEAN NOT NULL DEFAULT FALSE;
+-- added later: for job boards that link out (Himalayas), url becomes the employer's own application link and the
+-- board's page is kept here; link_checked_at = when the board page was last read for that link
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS board_url TEXT;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS link_checked_at TIMESTAMPTZ;
 -- Questions Auto apply couldn't answer, and the answers you gave (Profile -> Learned answers)
 CREATE TABLE IF NOT EXISTS learned_answers (
     key         TEXT PRIMARY KEY,          -- the question, normalized

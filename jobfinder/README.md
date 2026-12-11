@@ -74,8 +74,14 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
   you gave, and used the next time the same or a similar question comes up. The closest choice is picked when the
   wording differs ("White" → "White (Not Hispanic or Latino)"), and your one Race/ethnicity answer on the Profile
   covers forms that ask it as one question or as two (Hispanic yes/no plus race). Answer waiting ones ahead of time.
-- Job boards that link out to the employer (Himalayas does) are followed to the employer's own application, including
-  a second Apply button on the employer's page.
+- **Himalayas links**: Himalayas' API only gives its own page, and Himalayas only shows where to apply to someone
+  signed in. So after each job scan, Job Finder opens up to 25 Himalayas jobs (best fit first) with your saved
+  Himalayas sign-in and replaces the link with the employer's own application link (the Himalayas page is kept for
+  posting checks). Jobs where none is found are tried again after 3 days. Auto apply does the same for any job still
+  on a Himalayas link, and follows a second Apply button on the employer's page.
+- **Human checks** (Cloudflare, reCAPTCHA and the like) are built to turn away automated browsers, so they can't be
+  completed in Auto apply's browser view, and Job Finder doesn't try to get around them. Auto apply stops and says so;
+  finish that application in your own browser.
 - **Overnight preparation** (Profile): between 6 PM and 6 AM (your hours), it writes the résumé and cover letter for
   jobs you haven't applied to with fit 80 or more, best first, one at a time, so Auto apply starts straight away.
 - While documents are being written, the Jobs list and the job page show the part being written ("Résumé – Skills",
