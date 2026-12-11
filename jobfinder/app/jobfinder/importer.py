@@ -13,6 +13,7 @@ import json
 from psycopg.types.json import Jsonb
 
 from . import db
+from .sources.base import clean_logo
 from .rules import dedupe_key, slug
 
 STATUS = {"new": "new", "saved": "saved", "applied": "applied", "dismissed": "hidden", "hidden": "hidden",
@@ -23,12 +24,13 @@ STAGES = {"applied", "screen", "interview", "offer", "rejected", "withdrawn"}
 JOB_SQL = """
 INSERT INTO jobs (id, title, company, company_slug, location, remote, min_salary, max_salary, currency, salary_period,
   seniority, employment_type, posted_at, found_at, url, categories, description, partial, source, status, status_at,
-  prev_status, removed_at, paused, paused_at, last_checked_at, alert_name, dedupe_key, notes)
+  prev_status, removed_at, paused, paused_at, last_checked_at, alert_name, dedupe_key, notes, logo_url)
 VALUES (%(id)s, %(title)s, %(company)s, %(company_slug)s, %(location)s, %(remote)s, %(min_salary)s, %(max_salary)s,
   %(currency)s, %(salary_period)s, %(seniority)s, %(employment_type)s, %(posted_at)s, %(found_at)s, %(url)s,
   %(categories)s, %(description)s, %(partial)s, %(source)s, %(status)s, %(status_at)s, %(prev_status)s, %(removed_at)s,
-  %(paused)s, %(paused_at)s, %(last_checked_at)s, %(alert_name)s, %(dedupe)s, %(notes)s)
+  %(paused)s, %(paused_at)s, %(last_checked_at)s, %(alert_name)s, %(dedupe)s, %(notes)s, %(logo_url)s)
 ON CONFLICT (id) DO UPDATE SET
+  logo_url  = COALESCE(jobs.logo_url, EXCLUDED.logo_url),
   status    = CASE WHEN jobs.status = 'new' THEN EXCLUDED.status ELSE jobs.status END,
   status_at = CASE WHEN jobs.status = 'new' THEN EXCLUDED.status_at ELSE jobs.status_at END,
   notes     = CASE WHEN jobs.notes = '' THEN EXCLUDED.notes ELSE jobs.notes END
@@ -85,6 +87,7 @@ def _job_row(jid: str, j: dict) -> dict | None:
         "paused": bool(j.get("paused")), "paused_at": _ts(j.get("pausedAt")),
         "last_checked_at": _ts(j.get("lastCheckedAt")), "alert_name": j.get("alertName"),
         "dedupe": dedupe_key(company, title), "notes": j.get("notes") or "",
+        "logo_url": clean_logo(j.get("companyLogo") or j.get("logo") or j.get("logoUrl")),
     }
 
 

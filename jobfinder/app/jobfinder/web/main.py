@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import ai, clock, db, documents, gmail, notify, pay, users, vault
+from .. import ai, clock, db, documents, fit, geo, gmail, notify, pay, users, vault
 from ..browser import SITES
 from ..logins import credentials, forget_credentials, manager, save_credentials, saved_credentials
 from ..rules import slug
@@ -84,8 +84,13 @@ def lines(text: str) -> list[str]:
 # ---- jobs --------------------------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 def jobs(request: Request, status: str = "new", source: str = "", q: str = "", remote: str = "",
-         min_pay: int = 0, sort: str = "found", show_paused: str = "", show_below: str = ""):
+         min_pay: int = 0, sort: str = "found", show_paused: str = "", show_below: str = "", min_fit: int = 0,
+         show_far: str = "", partial: str = ""):
+    fit.refresh()                      # only does work when there are unscored jobs or your profile changed
+    geo.refresh()                      # distances from the bundled town list (online lookups happen during scans)
     where, params = ["status = %s"], [status]
+    if min_fit:
+        where.append("fit >= %s"); params.append(min_fit)
     if source:
         where.append("source = %s"); params.append(source)
     if q:
@@ -104,13 +109,25 @@ def jobs(request: Request, status: str = "new", source: str = "", q: str = "", r
                              params + pay_params)["n"]
         if not show_below:
             where.append(pay_sql); params += pay_params
-    order = {"found": "found_at DESC", "posted": "posted_at DESC NULLS LAST",
+    gs = geo.settings()
+    far = 0
+    if geo.active(gs):
+        geo_sql, geo_params = geo.sql_filter(gs)
+        far = db.query_one(f"SELECT count(*) n FROM jobs WHERE {' AND '.join(where)} AND NOT {geo_sql}",
+                           params + geo_params)["n"]
+        if not show_far:
+            where.append(geo_sql); params += geo_params
+    order = {"found": "found_at DESC", "posted": "posted_at DESC NULLS LAST", "fit": "fit DESC NULLS LAST, found_at DESC",
              "pay": "(CASE WHEN salary_period='hourly' THEN max_salary*2080 ELSE max_salary END) DESC NULLS LAST"}.get(sort, "found_at DESC")
     rows = db.query(f"SELECT * FROM jobs WHERE {' AND '.join(where)} ORDER BY {order} LIMIT 300", params)
     counts = {r["status"]: r["n"] for r in db.query("SELECT status, count(*) n FROM jobs GROUP BY status")}
-    return render(request, "jobs.html", jobs=rows, counts=counts, below=below, pay_floor=pay.floor(ps), pay_cfg=ps,
-                  f={"status": status, "source": source, "q": q, "remote": remote, "min_pay": min_pay, "sort": sort,
-                     "show_paused": show_paused, "show_below": show_below})
+    ctx = dict(jobs=rows, counts=counts, below=below, pay_floor=pay.floor(ps), pay_cfg=ps, fit_label=fit.label,
+               far=far, geo_cfg=gs, geo_on=geo.active(gs),
+               f={"status": status, "source": source, "q": q, "remote": remote, "min_pay": min_pay, "sort": sort,
+                  "show_paused": show_paused, "show_below": show_below, "min_fit": min_fit, "show_far": show_far})
+    if partial:                        # live filtering: just the results, swapped in by the page's script
+        return templates.TemplateResponse(request, "_job_rows.html", ctx)
+    return render(request, "jobs.html", **ctx)
 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -120,7 +137,7 @@ def job_detail(request: Request, job_id: str):
         raise HTTPException(404)
     tasks = {k: documents.task(job_id, k) for k in ("resume", "cover", "kit")}
     running = any(t and t["state"] == "running" for t in tasks.values())
-    return render(request, "job.html", job=job, app_row=db.query_one("SELECT * FROM apps WHERE id=%s", (job_id,)),
+    return render(request, "job.html", job=job, fit_label=fit.label, app_row=db.query_one("SELECT * FROM apps WHERE id=%s", (job_id,)),
                   res=documents.get_resume(job_id), kit=documents.get_kit(job_id), tasks=tasks, running=running,
                   has_profile=documents.has_profile(), ai=ai.describe(), msg=request.query_params.get("msg", ""))
 
@@ -160,11 +177,17 @@ def _year(v):
         return None
 
 
+def _commute_ctx(p: dict) -> dict:
+    gs = geo.settings(p)
+    point = geo.locate(gs["home"], online=True) if gs["home"] else None
+    return {"commute": gs, "home_found": point is not None}
+
+
 @app.get("/profile", response_class=HTMLResponse)
 def profile_page(request: Request, msg: str = ""):
     p = documents.get_profile()
     return render(request, "profile.html", p=p, fields=documents.ANSWER_FIELDS, msg=msg, pay=pay.settings(p),
-                  floor=pay.floor(pay.settings(p)), as_json=json.dumps(p, indent=2))
+                  floor=pay.floor(pay.settings(p)), as_json=json.dumps(p, indent=2), **_commute_ctx(p))
 
 
 @app.post("/profile")
@@ -203,6 +226,12 @@ async def profile_save(request: Request):
         pct = 10.0
     p["pay"] = {"base": money(form.get("pay_base")), "maxBelowPct": max(0.0, min(100.0, pct)),
                 "noPay": "hide" if form.get("pay_nopay") == "hide" else "show"}
+    try:
+        radius = float((form.get("commute_radius") or "").replace(",", "").strip() or 0) or None
+    except ValueError:
+        radius = None
+    p["commute"] = {"home": (form.get("commute_home") or "").strip(), "radius": radius,
+                    "unknown": "hide" if form.get("commute_unknown") == "hide" else "show"}
     answers = {k: (form.get(f"ans-{k}") or "").strip() for k, _, _ in documents.ANSWER_FIELDS}
     answers["custom"] = [x for x in _indexed(form, "qa", ("q", "a")) if x["q"]]
     p["answers"] = answers
@@ -218,7 +247,8 @@ async def profile_save(request: Request):
     if add:
         # Show the empty row without saving it yet (empty rows are dropped on save).
         return render(request, "profile.html", p=p, fields=documents.ANSWER_FIELDS, msg="Fill in the new row, then Save profile.",
-                      pay=pay.settings(p), floor=pay.floor(pay.settings(p)), as_json=json.dumps(p, indent=2), anchor=add)
+                      pay=pay.settings(p), floor=pay.floor(pay.settings(p)), as_json=json.dumps(p, indent=2), anchor=add,
+                      **_commute_ctx(p))
     await run_in_threadpool(documents.save_profile, p)
     return RedirectResponse("/profile?msg=Saved.", status_code=303)
 
@@ -353,6 +383,7 @@ def job_pay(job_id: str, min_pay: str = Form(""), max_pay: str = Form(""), perio
         lo, hi = lo if lo is not None else hi, hi if hi is not None else lo
         db.execute("UPDATE jobs SET min_salary=%s, max_salary=%s, salary_period=%s, currency='USD', pay_source='manual' "
                    "WHERE id=%s", (min(lo, hi), max(lo, hi), "hourly" if period == "hourly" else "annual", job_id))
+    fit.rescore(job_id)
     return _job_done(job_id, "Pay saved.", "top")
 
 
@@ -892,13 +923,18 @@ def api_scan():
 
 
 @app.get("/api/jobs")
-def api_jobs(status: str = "new", limit: int = 50, source: str = "", include_below: bool = False):
-    """include_below=true also returns jobs under the pay floor set in Profile."""
+def api_jobs(status: str = "new", limit: int = 50, source: str = "", include_below: bool = False,
+             include_far: bool = False):
+    """include_below=true also returns jobs under the pay floor set in Profile; include_far=true also returns
+    onsite/hybrid jobs outside your commute radius."""
     where, params = ["status=%s"], [status]
     if source:
         where.append("source=%s"); params.append(source)
     if not include_below:
         clause, extra = pay.sql_filter()
+        where.append(clause); params += extra
+    if not include_far:
+        clause, extra = geo.sql_filter()
         where.append(clause); params += extra
     return db.query(f"SELECT * FROM jobs WHERE {' AND '.join(where)} ORDER BY found_at DESC LIMIT %s",
                     params + [min(limit, 500)])

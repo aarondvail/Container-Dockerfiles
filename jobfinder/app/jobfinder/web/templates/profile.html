@@ -37,6 +37,26 @@
     (≈ ${{ '{:,.2f}'.format(floor / 2080) }}/hr).{% else %}No base salary set, so no jobs are hidden for pay.{% endif %}</p>
 </div>
 
+<div class="card" id="commute">
+  <h2>Commute</h2>
+  <p class="small">Onsite and hybrid jobs farther than this from home are hidden from the Jobs list, the API and Telegram
+    (the Jobs list has a switch to show them). Remote jobs always show. Distances are straight-line miles.</p>
+  <div class="grid">
+    <label>Home <input name="commute_home" value="{{ commute.home if (p.commute or {}).get('home') else '' }}"
+      placeholder="{{ p.location or 'City, ST' }}" style="width:100%"></label>
+    <label>Hide onsite/hybrid jobs more than this many miles away <input name="commute_radius" type="number" min="0" step="5"
+      value="{{ '%g' % commute.radius if commute.radius else '' }}" placeholder="e.g. 40 (empty = off)" style="width:100%"></label>
+    <label>Onsite/hybrid jobs whose location can't be placed
+      <select name="commute_unknown" style="width:100%"><option value="show" {{ 'selected' if commute.unknown == 'show' }}>Show them</option>
+        <option value="hide" {{ 'selected' if commute.unknown == 'hide' }}>Hide them</option></select></label>
+  </div>
+  <p class="small">{% if not commute.radius %}No radius set, so no jobs are hidden for distance.
+    {% elif not commute.home %}Add your home (or your Location above) to turn this on.
+    {% elif not home_found %}<b>Couldn't find “{{ commute.home }}”.</b> Try “City, ST”, for example “Charlotte, NC”.
+    {% else %}Hiding onsite and hybrid jobs more than <b>{{ '%g' % commute.radius }} miles</b> from {{ commute.home }}.{% endif %}
+    Leave Home empty to use your Location.</p>
+</div>
+
 <div class="card">
   <h2>Skills</h2>
   <label>Skills section of your résumé <span class="small">(one group per line: <code>Group: item, item, item</code>. Tailoring reorders these but never adds to them.)</span>

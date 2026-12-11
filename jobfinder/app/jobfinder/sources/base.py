@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import dataclasses
 import datetime as dt
 import logging
@@ -46,6 +48,9 @@ class Job:
     # how it was found: "phrase" | "watch" | "saved" | "alert"
     origin: str = "phrase"
     site_ref: str | None = None   # numeric LinkedIn id, Indeed jk or Dice uuid
+    logo_url: str | None = None   # company logo, linked from the site (never downloaded)
+    fit: int | None = None        # 0-100, from fit.py
+    fit_why: list[str] = dataclasses.field(default_factory=list)
 
     @property
     def company_slug(self) -> str:
@@ -87,3 +92,13 @@ def get_with_backoff(client: httpx.Client, url: str, throttle: Throttle, tries: 
         time.sleep(delay)
         delay *= 2
     raise SiteBlocked(f"rate-limited by {httpx.URL(url).host}")
+
+
+def clean_logo(url) -> str | None:
+    """Keeps only plain https image links (no data: or tracking pixels)."""
+    url = (url or "").strip()
+    if not url.startswith("https://") or len(url) > 1500 or " " in url:
+        return None
+    if re.search(r"ghost|placeholder|spacer|1x1|blank\.gif", url, re.I):
+        return None
+    return url

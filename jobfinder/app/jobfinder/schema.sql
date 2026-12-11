@@ -35,6 +35,19 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 -- added later: where the pay came from (listed | description | manual | none); NULL = not looked at yet
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS pay_source TEXT;
+-- added later: company logo link (shown from the site, never downloaded) and the fit score (0-100) with its reasons
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS logo_url TEXT;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS fit INTEGER;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS fit_why TEXT[] NOT NULL DEFAULT '{}';
+-- added later: miles from your home (Profile -> Commute) for onsite/hybrid jobs; geo_done = looked up already
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS distance_mi NUMERIC;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS geo_done BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS geocache (
+    query  TEXT PRIMARY KEY,           -- a job location the bundled town list didn't have, looked up once online
+    lat    DOUBLE PRECISION,           -- NULL = not found
+    lon    DOUBLE PRECISION,
+    at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE INDEX IF NOT EXISTS jobs_dedupe_idx  ON jobs (dedupe_key);
 CREATE INDEX IF NOT EXISTS jobs_status_idx  ON jobs (status);
 CREATE INDEX IF NOT EXISTS jobs_found_idx   ON jobs (found_at DESC);

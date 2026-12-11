@@ -40,6 +40,30 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
   `SIGNUPS_PER_HOUR` accounts an hour (default 3). Admins can still disable or delete any account under **Users**.
   Leave it `false` (the default) when Job Finder is reachable from the internet and you don't want strangers in.
 
+## Jobs list: fit score, logos and filters
+
+- **Fit (0–100)** shows next to each role; hover it (or open the job) for the reasons. It scores the title against your
+  Profile's target titles and your search phrases (40), how many of your Profile skills the posting mentions (35),
+  remote (10) and pay against your pay floor (15). Sort by **Best fit**, or pick **Good fit or better** to hide the rest.
+  Scores update by themselves when you change your Profile, criteria or pay floor.
+- **Logos** are linked from the job site (LinkedIn, Himalayas, Indeed and Dice when they show one), never downloaded.
+  Companies without one show their initials.
+- **Filters apply as you change them**: ticking Remote or picking a sort updates the list straight away, and typing in
+  the search box updates it when you pause.
+
+## Commute radius (onsite and hybrid jobs)
+
+On **Profile → Commute**, set a radius in miles. Onsite and hybrid jobs farther than that from home are hidden from the
+Jobs list, the API and Telegram; remote jobs always show. Home is your Profile **Location** unless you fill in Home.
+The Jobs list shows each onsite/hybrid job's distance and has **Show outside my radius** to see the hidden ones.
+
+- Distances are straight-line miles to the closest of a job's locations.
+- Locations are matched against a bundled list of about 21,000 US towns (`app/jobfinder/data/us_places.csv.gz`, from
+  [GeoNames](https://www.geonames.org/), CC BY 4.0), so almost nothing needs the internet. A town not in the list is
+  looked up once on OpenStreetMap's Nominatim during a scan and remembered. `GEOCODER=off` in JobFinder.env turns
+  those lookups off.
+- Jobs listed only as "United States" or a whole state can't be placed; choose whether to show or hide those.
+
 ## Time zone
 
 Every time shown (pages, Telegram, the run history), Telegram quiet hours, follow-up due dates and the scan schedule

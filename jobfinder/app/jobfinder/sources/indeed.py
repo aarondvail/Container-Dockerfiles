@@ -7,7 +7,7 @@ import urllib.parse
 
 from ..browser import goto
 from ..rules import extract_pay, normalize_type, parse_pay, slug
-from .base import Job, log
+from .base import Job, clean_logo, log
 
 FAKE_JK = re.compile(r"^0*123456789abcdef|^(?:0123456789abcdef|cdef0123456789ab|89abcdef01234567)$", re.I)
 
@@ -22,6 +22,7 @@ _CARDS_JS = r"""
   return {jk: a ? a.getAttribute('data-jk') : null, title: t ? t.getAttribute('title') : '',
           company: q('[data-testid="company-name"]'), location: q('[data-testid="text-location"]'),
           meta, snippet: q('[data-testid="jobsnippet_footer"], .job-snippet, [data-testid="belowJobSnippet"]'),
+          logo: (c.querySelector('img[src^="https"][src*="logo"], img[src^="https"][alt*="logo" i]') || {}).src || '',
           text};
 })
 """
@@ -58,7 +59,7 @@ def _job(c: dict) -> Job | None:
         company=c["company"], url=url, source="Indeed", location=[loc] if loc else [],
         remote="remote" in loc.lower(), min_salary=mn, max_salary=mx, currency="USD" if mn else None,
         salary_period=per, employment_type=normalize_type(meta or c.get("text")),
-        description=(c.get("snippet") or "")[:1000], partial=True,
+        description=(c.get("snippet") or "")[:1000], partial=True, logo_url=clean_logo(c.get("logo")),
     )
 
 
@@ -86,6 +87,10 @@ def fetch_details(page, job: Job, desc_limit: int = 7000) -> None:
     if text:
         job.description = text.strip()[:desc_limit]
         job.partial = False
+    if not job.logo_url:
+        job.logo_url = clean_logo(page.evaluate(
+            "() => { const i = document.querySelector('[data-testid*=\"logo\" i] img, img[src*=\"squarelogo\"], "
+            "img[src^=\"https\"][alt*=\"logo\" i]'); return i ? i.src : ''; }"))
     body = page.evaluate("() => document.body.innerText.slice(0, 4000)")
     if re.search(r"this job has expired|no longer available", body, re.I):
         job.closed = True

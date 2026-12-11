@@ -1,0 +1,44 @@
+{# The results under the filters. Rendered inside jobs.html and on its own for live filtering (?partial=1). #}
+<div class="card filter-note" id="filter-note"{% if not pay_floor and not geo_on %} hidden{% endif %}>
+  {% if pay_floor %}<p class="small" style="margin:0">Pay floor ${{ '{:,.0f}'.format(pay_floor) }}/yr from your
+    <a href="/profile#pay">Profile</a>{% if pay_cfg.noPay == 'hide' %}, jobs without listed pay hidden{% endif %}.
+    {% if below and not f.show_below %}{{ below }} job{{ 's' if below != 1 }} hidden.{% elif f.show_below and below %}{{ below }} below the floor shown, marked <span class="pill warn">below floor</span>.{% endif %}</p>{% endif %}
+  {% if geo_on %}<p class="small" style="margin:{{ '4px' if pay_floor else '0' }} 0 0">Onsite and hybrid jobs within
+    {{ '%g' % geo_cfg.radius }} miles of {{ geo_cfg.home }} (<a href="/profile#commute">Profile</a>).
+    {% if far and not f.show_far %}{{ far }} farther away hidden.{% elif f.show_far and far %}{{ far }} outside the radius shown, marked <span class="pill warn">too far</span>.{% endif %}</p>{% endif %}
+</div>
+<div class="card">
+  <p class="small" style="margin:0 0 8px">{{ jobs|length }}{% if jobs|length == 300 %}+{% endif %} role{{ 's' if jobs|length != 1 }}</p>
+  <table>
+    <tr><th>Role</th><th>Fit</th><th>Location</th><th>Pay</th><th>Source</th><th>Posted</th><th></th></tr>
+    {% for j in jobs %}
+    {% set fl = fit_label(j.fit) %}
+    <tr>
+      <td><div class="role">
+        {% set ini = ((j.company or '?').split()|map('first')|join('')|upper)[:2] %}
+        <span class="logo-box" aria-hidden="true" data-initials="{{ ini }}">{% if j.logo_url %}<img src="{{ j.logo_url }}" alt="" loading="lazy"
+          referrerpolicy="no-referrer" onerror="this.parentNode.textContent=this.parentNode.dataset.initials">{% else %}{{ ini }}{% endif %}</span>
+        <div><a href="/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="small">{{ j.company }}{% if j.watched_company %} <span class="pill warn">watched</span>{% endif %}{% if j.paused %} <span class="pill">paused</span>{% endif %}</span></div>
+      </div></td>
+      <td>{% if j.fit is not none %}<span class="fit {{ fl[1] }}" title="{{ fl[0] }}: {{ j.fit_why|join(' · ') }}">{{ j.fit }}</span>{% endif %}</td>
+      <td class="small">{{ j.location|join(', ') }}{% if j.remote %} <span class="pill ok">remote</span>{% elif j.distance_mi is not none %}
+        <br>{{ '{:,.0f}'.format(j.distance_mi) }} mi{% if geo_on and j.distance_mi > geo_cfg.radius %} <span class="pill warn">too far</span>{% endif %}{% endif %}</td>
+      <td class="small">{% if j.max_salary %}${{ '{:,.0f}'.format(j.min_salary or j.max_salary) }}{% if j.max_salary != j.min_salary %}–{{ '{:,.0f}'.format(j.max_salary) }}{% endif %}{% if j.salary_period == 'hourly' %}/hr{% endif %}{% endif %}
+        {% if j.pay_source == 'description' %}<br><span class="small" title="Read from the posting's text">from description</span>{% endif %}
+        {% if f.show_below and pay_floor and j.max_salary and ((j.max_salary * 2080) if j.salary_period == 'hourly' else j.max_salary) < pay_floor %}<br><span class="pill warn">below floor</span>{% endif %}</td>
+      <td class="small">{{ j.source }}{% if j.alert_name %}<br>alert: {{ j.alert_name }}{% elif j.search_name %}<br>{{ j.search_name }}{% endif %}</td>
+      <td class="small">{{ j.posted_at|when('%b %d', False) if j.posted_at else '' }}</td>
+      <td>
+        <form method="post" action="/jobs/{{ j.id }}/status" class="row">
+          <a class="btn" href="{{ j.url }}" target="_blank" rel="noopener">Open</a>
+          {% if j.status != 'saved' %}<button name="status" value="saved">Save</button>{% endif %}
+          {% if j.status != 'applied' %}<button name="status" value="applied">Applied</button>{% endif %}
+          {% if j.status != 'hidden' %}<button name="status" value="hidden">Hide</button>{% else %}<button name="status" value="new">Restore</button>{% endif %}
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="small">No roles match these filters.</td></tr>
+    {% endfor %}
+  </table>
+</div>

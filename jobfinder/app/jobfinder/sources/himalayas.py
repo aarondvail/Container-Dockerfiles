@@ -5,7 +5,7 @@ import datetime as dt
 import urllib.parse
 
 from ..rules import html_to_text, normalize_type, slug
-from .base import Job, SiteBlocked, Throttle, get_with_backoff, http_client, log
+from .base import Job, SiteBlocked, Throttle, clean_logo, get_with_backoff, http_client, log
 
 API = "https://himalayas.app/jobs/api/search"
 
@@ -38,6 +38,7 @@ def _to_job(x: dict, desc_limit: int) -> Job | None:
         categories=list(x.get("categories") or [])[:10],
         description=html_to_text(x.get("description") or "", desc_limit),
         partial=False,
+        logo_url=clean_logo(x.get("companyLogo")),
     )
 
 

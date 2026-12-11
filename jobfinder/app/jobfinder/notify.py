@@ -142,11 +142,12 @@ def _status_text() -> str:
 
 
 def _jobs_text(n: int) -> str:
-    from . import pay
+    from . import geo, pay
 
     clause, params = pay.sql_filter()
+    near, near_params = geo.sql_filter()
     rows = db.query("SELECT title, company, url, max_salary, salary_period FROM jobs WHERE status='new' AND NOT paused "
-                    f"AND {clause} ORDER BY found_at DESC LIMIT %s", (*params, n))
+                    f"AND {clause} AND {near} ORDER BY found_at DESC LIMIT %s", (*params, *near_params, n))
     return "\n".join(f"• <a href=\"{esc(r['url'])}\">{esc(r['title'])}</a> – {esc(r['company'])}" for r in rows) or "No new roles."
 
 

@@ -8,9 +8,12 @@ import email.utils
 import os
 import pathlib
 import threading
+import logging
 import time
 
 from .rules import html_to_text
+
+log = logging.getLogger("jobfinder")
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
@@ -95,7 +98,10 @@ def service():
 # Google allows 15,000 quota units per user per minute; threads.list and threads.get cost 10 each.
 # A first scan reads a week of mail and searches Sent for replies, which can pass that in seconds, so calls are
 # paced to stay under GMAIL_UNITS_PER_MINUTE (default 6000, well under Google's limit).
+# Google also enforces it as a moving average of 250 units per second, so short bursts are paced per second too.
 UNITS_PER_MINUTE = max(500, int(os.environ.get("GMAIL_UNITS_PER_MINUTE", "6000") or 6000))
+UNITS_PER_SECOND = max(20, int(os.environ.get("GMAIL_UNITS_PER_SECOND", "100") or 100))
+RATE_LIMIT_WAITS = 3          # times to wait out a rate-limit answer (about a minute each) before giving up
 _spent: collections.deque = collections.deque()       # (monotonic time, units)
 _spent_lock = threading.Lock()
 
@@ -107,18 +113,42 @@ def _pace(units: int = 10) -> None:
             while _spent and t - _spent[0][0] > 60:
                 _spent.popleft()
             used = sum(u for _, u in _spent)
-            if used + units <= UNITS_PER_MINUTE:
+            last_second = sum(u for ts, u in _spent if t - ts < 1)
+            if used + units <= UNITS_PER_MINUTE and last_second + units <= UNITS_PER_SECOND:
                 _spent.append((t, units))
                 return
-            wait = 60 - (t - _spent[0][0]) + 0.05
-        time.sleep(min(max(wait, 0.05), 5))
+            if used + units > UNITS_PER_MINUTE:
+                wait = 60 - (t - _spent[0][0]) + 0.05
+            else:
+                wait = 1 - (t - min(ts for ts, _ in _spent if t - ts < 1)) + 0.01
+        time.sleep(min(max(wait, 0.02), 5))
+
+
+def _rate_limited(e: Exception) -> bool:
+    status = getattr(getattr(e, "resp", None), "status", None)
+    text = str(getattr(e, "content", b"") or b"") + str(e)
+    return str(status) == "429" or (str(status) == "403" and "ateLimitExceeded" in text)
+
+
+def _execute(request, units: int = 10):
+    """execute() with pacing; a rate-limit answer waits out the minute (up to RATE_LIMIT_WAITS times)."""
+    for attempt in range(RATE_LIMIT_WAITS + 1):
+        _pace(units)
+        try:
+            return request.execute(num_retries=2)
+        except Exception as e:
+            if not _rate_limited(e) or attempt == RATE_LIMIT_WAITS:
+                raise
+            log.info("Gmail rate limit; waiting a minute before carrying on")
+            with _spent_lock:
+                _spent.clear()
+            time.sleep(65)
 
 
 def _run(request, units: int = 10):
     """Executes an API request with pacing, retries for rate limits and Google-side errors; errors come out readable."""
-    _pace(units)
     try:
-        return request.execute(num_retries=4)
+        return _execute(request, units)
     except GmailError:
         raise
     except Exception as e:
@@ -243,9 +273,8 @@ def _msg(m: dict) -> dict:
 
 
 def get_thread(svc, thread_id: str) -> dict:
-    _pace(10)
     try:
-        t = svc.users().threads().get(userId="me", id=thread_id, format="full").execute(num_retries=4)
+        t = _execute(svc.users().threads().get(userId="me", id=thread_id, format="full"))
     except Exception as e:
         if getattr(getattr(e, "resp", None), "status", None) in (404, "404"):
             t = {}                      # deleted or moved since the search: skip it

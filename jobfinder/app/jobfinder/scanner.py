@@ -8,7 +8,7 @@ import traceback
 
 import httpx
 
-from . import db, followups, gmail, logins, notify
+from . import db, fit, followups, geo, gmail, logins, notify
 from .alerts import alert_name, parse_dice, parse_indeed, parse_linkedin
 from .browser import Browsers, LoginInProgress
 from .notify import esc
@@ -20,11 +20,11 @@ from .sources.base import Job, SiteBlocked, Throttle, http_client, log
 INSERT = """
 INSERT INTO jobs (id, title, company, company_slug, location, remote, min_salary, max_salary, currency, salary_period,
   seniority, employment_type, posted_at, found_at, url, categories, description, partial, source, status,
-  paused, paused_at, alert_name, search_name, watched_company, dedupe_key, pay_source)
+  paused, paused_at, alert_name, search_name, watched_company, dedupe_key, pay_source, logo_url, fit, fit_why)
 VALUES (%(id)s, %(title)s, %(company)s, %(company_slug)s, %(location)s, %(remote)s, %(min_salary)s, %(max_salary)s,
   %(currency)s, %(salary_period)s, %(seniority)s, %(employment_type)s, %(posted_at)s, now(), %(url)s, %(categories)s,
   %(description)s, %(partial)s, %(source)s, 'new', %(paused)s, %(paused_at)s, %(alert_name)s, %(search_name)s,
-  %(watched_company)s, %(dedupe)s, %(pay_source)s)
+  %(watched_company)s, %(dedupe)s, %(pay_source)s, %(logo_url)s, %(fit)s, %(fit_why)s)
 ON CONFLICT (id) DO NOTHING
 """
 
@@ -48,7 +48,7 @@ class Scan:
 
     # ---- helpers ---------------------------------------------------------------------------------
     def problem(self, text: str):
-        text = text.splitlines()[0][:300] if text else text
+        text = text.splitlines()[0][:420] if text else text
         # Google API addresses only show "Login Required" when tapped in Telegram, so leave them out.
         text = re.sub(r"https?://\S*googleapis\.com\S*", "(Google API)", text or "")
         log.warning(text)
@@ -128,8 +128,11 @@ class Scan:
     def run_browser_site(self, b: Browsers, site: str, saved: list[dict]):
         mod = indeed if site == "indeed" else dice
         urls = []
+        # Phrase searches run signed in too when you've signed in to the site (Settings -> Site sign-ins):
+        # signed-out browsing is what triggers most of Indeed's "human check" pages.
+        use_site_login = bool(logins.login_rows().get(site, {}).get("enabled"))
         if self.crit["sources"].get(site):
-            urls += [(mod.phrase_url(p, self.crit), "phrase", None, False, 2) for p in self.crit["queries"]]
+            urls += [(mod.phrase_url(p, self.crit), "phrase", None, use_site_login, 2) for p in self.crit["queries"]]
         urls += [(indeed.with_sort_date(s["url"]) if site == "indeed" else s["url"], "saved", s, s["use_login"], s["max_pages"]) for s in saved]
         anon_page = None
         blocked = {"anon": False, "login": False}
@@ -153,7 +156,10 @@ class Scan:
                         page.close()
             except SiteBlocked as e:
                 blocked[mode] = True
-                self.problem(f"{site.title()} ({'signed in' if login else 'signed out'}) was skipped for the rest of this run: {e}.")
+                hint = ("" if login else f" Signed-out searches get these checks often; sign in to {site.title()} under "
+                        f"Settings → Site sign-ins (importing your browser's cookies works) so searches run as you.")
+                self.problem(f"{site.title()} ({'signed in' if login else 'signed out'}) was skipped for the rest of this run: "
+                             f"{re.sub(r'https?://', '', str(e))}.{hint}")
             except LoginInProgress:
                 self.problem(f"{site.title()} signed-in searches were skipped because the login browser is open.")
             except Exception as e:
@@ -189,6 +195,8 @@ class Scan:
     def select(self) -> list[Job]:
         out, seen_ids, seen_keys = [], set(self.ids), set(self.keys)
         for j in self.candidates:
+            if j.id in seen_ids and j.logo_url:        # a known job: fill in its logo if it had none
+                db.execute("UPDATE jobs SET logo_url=%s WHERE id=%s AND logo_url IS NULL", (j.logo_url, j.id))
             if j.id in seen_ids or j.dedupe in seen_keys:
                 if j.source == "Indeed" and j.site_ref:  # upgrade old search-link urls to viewjob links
                     db.execute("UPDATE jobs SET url=%s WHERE id=%s AND url LIKE 'https://www.indeed.com/jobs?q=%%'",
@@ -233,10 +241,12 @@ class Scan:
                 page.close()
 
     def store(self, jobs: list[Job]):
+        ctx = fit.context()
         for j in jobs:
             if j.closed:
                 continue
             pay_source = pay.fill(j)
+            fit.fill(j, ctx)
             row = {**j.__dict__, "company_slug": j.company_slug, "dedupe": j.dedupe,
                    "paused_at": now() if j.paused else None, "pay_source": pay_source}
             if db.execute(INSERT, row):
@@ -322,10 +332,14 @@ class Scan:
                 pay.backfill()     # stored jobs from before pay was read from descriptions (once each)
             except Exception as e:
                 log.warning("pay backfill failed: %s", e)
+            with contextlib.suppress(Exception):
+                fit.refresh()      # scores for stored jobs (all of them again if your profile or criteria changed)
             try:
                 chosen = self.select()
                 self.enrich(chosen, b)
                 self.store(chosen)
+                with contextlib.suppress(Exception):
+                    geo.refresh(online=True)   # miles from home for onsite/hybrid jobs (Profile -> Commute)
             except Exception as e:
                 log.error(traceback.format_exc())
                 self.problem(f"Saving new roles failed: {e}")
@@ -366,14 +380,20 @@ class Scan:
             notify.notify("followupOverdue", "⏰ <b>Now overdue</b>\n" + "\n".join(
                 f"<b>{esc(r['company'])}</b>: {esc(r['action'] or r['summary'])}" for r in overdue_now))
         floor = pay.settings()
-        watched = [j for j in s["watched"] if pay.passes(j, floor)]     # the same pay floor as the Jobs list
+        near = geo.settings()
+        home = geo.home_point(near, online=False) if geo.active(near) else None
+
+        def wanted(j):                     # the same pay floor and commute radius as the Jobs list
+            return pay.passes(j, floor) and geo.passes(j, near, home)
+
+        watched = [j for j in s["watched"] if wanted(j)]
         if watched:
             notify.notify("watchedCompany", "⭐ <b>New roles at watched companies</b>\n" + "\n".join(
                 f"• <a href=\"{esc(j.url)}\">{esc(j.title)}</a> – {esc(j.company)}" for j in watched))
         cfg = notify.config()
         dg = cfg.get("digest", {})
         picks = [j for j in s["new_jobs"]
-                 if pay.passes(j, floor) and (not dg.get("remoteOnly") or j.remote)
+                 if wanted(j) and (not dg.get("remoteOnly") or j.remote)
                  and (not dg.get("minPay") or (j.max_salary or 0) >= dg["minPay"] or j.salary_period == "hourly")]
         if picks:
             shown = picks[: int(dg.get("maxListed", 15))]

@@ -3,7 +3,11 @@
 {% if running %}<meta http-equiv="refresh" content="6">{% endif %}
 {% if msg %}<div class="notice {{ 'bad' if msg.startswith(('No AI', 'Fill in', 'Paste')) else '' }}">{{ msg }}</div>{% endif %}
 <div class="card">
-  <h2>{{ job.title }}</h2>
+  <div style="display:flex;gap:12px;align-items:center">
+    {% if job.logo_url %}<img src="{{ job.logo_url }}" alt="" width="48" height="48" referrerpolicy="no-referrer"
+      style="border-radius:10px;border:1px solid var(--line);background:#fff;object-fit:contain" onerror="this.remove()">{% endif %}
+    <h2 style="margin:0">{{ job.title }}</h2>
+  </div>
   <div class="small">{{ job.company }} · {{ job.location|join(', ') }}{% if job.remote %} · remote{% endif %} · {{ job.employment_type }}
     {% if job.max_salary %} · ${{ '{:,.0f}'.format(job.min_salary or job.max_salary) }}–{{ '{:,.0f}'.format(job.max_salary) }}{% if job.salary_period == 'hourly' %}/hr{% endif %}{% endif %}
     · {{ job.source }} · status <b>{{ job.status }}</b>{% if job.paused %} · paused{% endif %}</div>
@@ -12,6 +16,9 @@
       <button name="status" value="saved">Save</button><button name="status" value="applied">Applied</button>
       <button name="status" value="hidden">Hide</button><button name="status" value="new">Back to new</button>
     </form></p>
+  {% if job.fit is not none %}{% set fl = fit_label(job.fit) %}
+  <p class="small" style="margin:6px 0"><b>Fit {{ job.fit }}/100</b>{% if fl[0] %} ({{ fl[0] }}){% endif %}: {{ job.fit_why|join(' · ') }}.
+    <a href="/profile">Your Profile</a> (target titles, skills, pay) and Settings → Criteria set the score.</p>{% endif %}
   {% if app_row %}<p class="small">Application stage: <b>{{ app_row.stage }}</b></p>{% endif %}
   <details id="top"><summary class="small">Pay: {% if job.max_salary %}<b>${{ '{:,.0f}'.format(job.min_salary or job.max_salary) }}{% if job.max_salary != job.min_salary %}–{{ '{:,.0f}'.format(job.max_salary) }}{% endif %}{{ '/hr' if job.salary_period == 'hourly' else '/yr' }}</b>
       <span class="small">({{ {'listed': 'listed by the site', 'description': 'read from the description', 'manual': 'set by you'}.get(job.pay_source, 'listed') }})</span>{% else %}not found{% endif %} · edit</summary>

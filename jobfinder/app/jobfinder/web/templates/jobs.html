@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <div class="card">
-  <form class="row" method="get">
+  <form class="row" method="get" id="filters">
     <select name="status">
       {% for s in ['new','saved','applied','hidden','removed'] %}<option value="{{ s }}" {{ 'selected' if f.status == s }}>{{ s|capitalize }} ({{ counts.get(s, 0) }})</option>{% endfor %}
     </select>
@@ -10,44 +10,61 @@
     </select>
     <input name="q" value="{{ f.q }}" placeholder="Search title, company, description">
     <input name="min_pay" type="number" step="5000" value="{{ f.min_pay or '' }}" placeholder="Min pay" style="width:110px">
+    <select name="min_fit" title="Fit score: title, skills, remote and pay against your Profile">
+      <option value="">Any fit</option>
+      {% for v, l in [(40, 'Fair fit or better'), (60, 'Good fit or better'), (80, 'Great fit only')] %}<option value="{{ v }}" {{ 'selected' if f.min_fit == v }}>{{ l }}</option>{% endfor %}
+    </select>
     <label class="inline"><input type="checkbox" name="remote" value="1" {{ 'checked' if f.remote }}> Remote</label>
     <label class="inline"><input type="checkbox" name="show_paused" value="1" {{ 'checked' if f.show_paused }}> Show paused</label>
+    {% if geo_on %}<label class="inline"><input type="checkbox" name="show_far" value="1" {{ 'checked' if f.show_far }}> Show outside my radius</label>{% endif %}
     {% if pay_floor %}<label class="inline"><input type="checkbox" name="show_below" value="1" {{ 'checked' if f.show_below }}> Show below my pay floor</label>{% endif %}
     <select name="sort">
       <option value="found" {{ 'selected' if f.sort == 'found' }}>Newest found</option>
       <option value="posted" {{ 'selected' if f.sort == 'posted' }}>Newest posted</option>
+      <option value="fit" {{ 'selected' if f.sort == 'fit' }}>Best fit</option>
       <option value="pay" {{ 'selected' if f.sort == 'pay' }}>Highest pay</option>
     </select>
-    <button>Filter</button>
+    <noscript><button>Filter</button></noscript>
+    <span class="small" id="filter-busy" hidden>Updating…</span>
   </form>
-  {% if pay_floor %}<p class="small" style="margin:8px 0 0">Pay floor ${{ '{:,.0f}'.format(pay_floor) }}/yr from your
-    <a href="/profile#pay">Profile</a>{% if pay_cfg.noPay == 'hide' %}, jobs without listed pay hidden{% endif %}.
-    {% if below and not f.show_below %}{{ below }} job{{ 's' if below != 1 }} hidden.{% elif f.show_below and below %}{{ below }} below the floor shown, marked <span class="pill warn">below floor</span>.{% endif %}</p>{% endif %}
 </div>
-<div class="card">
-  <table>
-    <tr><th>Role</th><th>Location</th><th>Pay</th><th>Source</th><th>Posted</th><th></th></tr>
-    {% for j in jobs %}
-    <tr>
-      <td><a href="/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="small">{{ j.company }}{% if j.watched_company %} <span class="pill warn">watched</span>{% endif %}{% if j.paused %} <span class="pill">paused</span>{% endif %}</span></td>
-      <td class="small">{{ j.location|join(', ') }}{% if j.remote %} <span class="pill ok">remote</span>{% endif %}</td>
-      <td class="small">{% if j.max_salary %}${{ '{:,.0f}'.format(j.min_salary or j.max_salary) }}{% if j.max_salary != j.min_salary %}–{{ '{:,.0f}'.format(j.max_salary) }}{% endif %}{% if j.salary_period == 'hourly' %}/hr{% endif %}{% endif %}
-        {% if j.pay_source == 'description' %}<br><span class="small" title="Read from the posting's text">from description</span>{% endif %}
-        {% if f.show_below and pay_floor and j.max_salary and ((j.max_salary * 2080) if j.salary_period == 'hourly' else j.max_salary) < pay_floor %}<br><span class="pill warn">below floor</span>{% endif %}</td>
-      <td class="small">{{ j.source }}{% if j.alert_name %}<br>alert: {{ j.alert_name }}{% elif j.search_name %}<br>{{ j.search_name }}{% endif %}</td>
-      <td class="small">{{ j.posted_at|when('%b %d', False) if j.posted_at else '' }}</td>
-      <td>
-        <form method="post" action="/jobs/{{ j.id }}/status" class="row">
-          <a class="btn" href="{{ j.url }}" target="_blank" rel="noopener">Open</a>
-          {% if j.status != 'saved' %}<button name="status" value="saved">Save</button>{% endif %}
-          {% if j.status != 'applied' %}<button name="status" value="applied">Applied</button>{% endif %}
-          {% if j.status != 'hidden' %}<button name="status" value="hidden">Hide</button>{% else %}<button name="status" value="new">Restore</button>{% endif %}
-        </form>
-      </td>
-    </tr>
-    {% else %}
-    <tr><td colspan="6" class="small">No roles match these filters.</td></tr>
-    {% endfor %}
-  </table>
+<div id="results">
+{% include "_job_rows.html" %}
 </div>
+<style>
+  .role { display:flex; gap:10px; align-items:center }
+  .logo-box { flex:0 0 36px; width:36px; height:36px; border-radius:8px; border:1px solid var(--line); background:#fff;
+              display:flex; align-items:center; justify-content:center; overflow:hidden; font-size:12px; font-weight:700; color:#475467 }
+  .logo-box img { width:100%; height:100%; object-fit:contain }
+  .fit { display:inline-block; min-width:34px; text-align:center; font-weight:700; border-radius:999px; padding:2px 8px;
+         border:1px solid var(--line); font-variant-numeric:tabular-nums; cursor:help }
+  .fit.ok { background:#e7f6ec; border-color:#a6dcb7; color:#106b34 } .fit.warn { background:#fff6e0; border-color:#f1d18a; color:#8a5a00 }
+  @media (prefers-color-scheme: dark) { .fit.ok { background:#0f2a1a; color:#7fd8a0; border-color:#1f5a36 }
+    .fit.warn { background:#2c2310; color:#f2c46b; border-color:#5a4718 } }
+  .filter-note[hidden] { display:none }
+</style>
+<script>
+// Live filters: every change re-asks the server for just the results and swaps them in, keeping your cursor.
+(() => {
+  const form = document.getElementById('filters'), out = document.getElementById('results'), busy = document.getElementById('filter-busy');
+  let timer = null, seq = 0;
+  const query = () => { const p = new URLSearchParams();
+    for (const [k, v] of new FormData(form)) if (v !== '') p.append(k, v); return p; };
+  async function update() {
+    const p = query(), mine = ++seq; busy.hidden = false;
+    history.replaceState(null, '', p.toString() ? '?' + p : location.pathname);
+    p.set('partial', '1');
+    try {
+      const r = await fetch('/?' + p, {headers: {'Accept': 'text/html'}});
+      if (r.redirected || !r.ok) { location.reload(); return; }
+      const html = await r.text();
+      if (mine === seq) out.innerHTML = html;
+    } finally { if (mine === seq) busy.hidden = true; }
+  }
+  form.addEventListener('change', e => { if (e.target.matches('select, input[type=checkbox]')) { clearTimeout(timer); update(); } });
+  form.addEventListener('input', e => { if (e.target.matches('input[type=text], input:not([type]), input[type=number], input[type=search]')) {
+    clearTimeout(timer); timer = setTimeout(update, 350); } });
+  form.addEventListener('submit', e => { e.preventDefault(); clearTimeout(timer); update(); });
+})();
+</script>
 {% endblock %}

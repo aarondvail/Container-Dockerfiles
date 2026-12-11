@@ -8,7 +8,7 @@ import urllib.parse
 
 from ..browser import goto, scroll_to_bottom
 from ..rules import age_to_datetime, extract_pay, normalize_type, parse_pay, now
-from .base import Job, log
+from .base import Job, clean_logo, log
 
 UUID = re.compile(r"/job-detail/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", re.I)
 
@@ -22,7 +22,9 @@ _CARDS_JS = r"""
     const lines = card.innerText.split('\n').map(s => s.trim()).filter(Boolean);
     const title = (a.innerText || a.getAttribute('aria-label') || '').trim() || lines[0] || '';
     const companyEl = card.querySelector('[data-testid*="company"], a[href*="/company-profile/"], [data-cy*="company"]');
-    out.push({uuid: m[1], title, company: companyEl ? companyEl.innerText.trim() : '', lines: lines.slice(0, 14)});
+    const img = card.querySelector('img[src^="https"]');
+    out.push({uuid: m[1], title, company: companyEl ? companyEl.innerText.trim() : '', lines: lines.slice(0, 14),
+              logo: img ? img.src : ''});
   }
   return out;
 }
@@ -59,7 +61,7 @@ def _job(c: dict) -> Job | None:
         url=f"https://www.dice.com/job-detail/{c['uuid']}", source="Dice", location=[location] if location else [],
         remote=bool(re.search(r"remote", " ".join(rest), re.I)), min_salary=mn, max_salary=mx,
         currency="USD" if mn else None, salary_period=per, employment_type=normalize_type(typ),
-        posted_at=posted, partial=True,
+        posted_at=posted, partial=True, logo_url=clean_logo(c.get("logo")),
     )
 
 

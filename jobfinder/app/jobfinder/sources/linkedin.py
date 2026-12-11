@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 
 from ..browser import goto, scroll_to_bottom
 from ..rules import extract_pay, normalize_type, parse_pay
-from .base import Job, SiteBlocked, Throttle, get_with_backoff, log
+from .base import Job, SiteBlocked, Throttle, get_with_backoff, log, clean_logo
 
 GUEST_SEARCH = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 GUEST_POSTING = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{id}"
@@ -37,7 +37,9 @@ def _cards_from_html(text: str) -> list[dict]:
             return el.get_text(" ", strip=True) if el else ""
 
         t = li.select_one("time")
+        img = li.select_one("img")
         out.append({
+            "logo": (img.get("data-delayed-url") or img.get("src") or "") if img else "",
             "id": m.group(1),
             "title": txt(".base-search-card__title") or a.get_text(" ", strip=True),
             "company": txt(".base-search-card__subtitle"),
@@ -62,6 +64,7 @@ def _job_from_card(c: dict, remote_query: bool) -> Job:
         url=view_url(c["id"]), source="LinkedIn", location=[loc] if loc else [],
         remote=remote_query or "remote" in loc.lower() or loc.strip() == "United States",
         min_salary=mn, max_salary=mx, currency="USD" if mn else None, salary_period=per, posted_at=posted,
+        logo_url=clean_logo(c.get("logo")),
     )
 
 
@@ -120,7 +123,9 @@ def fetch_posting(client, job_id: str, throttle: Throttle, desc_limit: int = 700
     desc_el = soup.select_one(".show-more-less-html__markup")
     desc = desc_el.get_text("\n", strip=True) if desc_el else ""
     pay_el = soup.select_one(".compensation__salary, .salary")
+    logo_el = soup.select_one(".top-card-layout__entity-image, img.artdeco-entity-image")
     return {
+        "logo": (logo_el.get("data-delayed-url") or logo_el.get("src") or "") if logo_el else "",
         "state": state,
         "description": desc[:desc_limit],
         "seniority": crit.get("Seniority level", ""),
@@ -135,6 +140,8 @@ def apply_posting(job: Job, info: dict) -> None:
         job.paused = True
     if info.get("state") == "gone":
         job.closed = True
+    if not job.logo_url and info.get("logo"):
+        job.logo_url = clean_logo(info["logo"])
     if info.get("description"):
         job.description = info["description"]
         job.partial = False
@@ -165,8 +172,9 @@ _CARD_JS = r"""
     const a = card && card.querySelector('a[href*="/jobs/view/"]');
     const title = (a && (a.getAttribute('aria-label') || a.innerText) || lines[0] || '').split('\n')[0].trim();
     const rest = lines.filter(l => l !== title && !/^(with verification|promoted|easy apply|viewed|actively reviewing)/i.test(l));
+    const img = card && card.querySelector('img[src^="https"]');
     out.push({id, title, company: rest[0] || '', location: rest[1] || '',
-              pay: (lines.find(l => l.includes('$')) || '')});
+              pay: (lines.find(l => l.includes('$')) || ''), logo: img ? img.src : ''});
   }
   return out;
 }
