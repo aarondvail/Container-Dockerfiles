@@ -3,16 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Job Finder</title>
+<title>Vail Job Finder</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icon-32.png">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --muted:#667085; --line:#e4e7ec; --accent:#2457d6; --warn:#b54708; --bad:#b42318; --ok:#067647; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#101318; --card:#181c23; --ink:#e6e9ef; --muted:#98a2b3; --line:#2a303a; --accent:#7aa2ff; --warn:#f79009; --bad:#f97066; --ok:#47cd89; } }
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#1d2430; --muted:#667085; --line:#e1e6ef; --accent:#1f56c9; --accent-soft:#e8effc; --gold:#f5b800; --warn:#b54708; --bad:#b42318; --ok:#067647; --shadow:0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08); }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0e1219; --card:#171c25; --ink:#e6e9ef; --muted:#98a2b3; --line:#283041; --accent:#7aa2ff; --accent-soft:#1d2a45; --gold:#ffc83d; --warn:#f79009; --bad:#f97066; --ok:#47cd89; --shadow:none; } }
   * { box-sizing:border-box } body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink) }
-  header { display:flex; gap:18px; align-items:center; padding:10px 20px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; flex-wrap:wrap }
-  header b { font-size:16px } header a { color:var(--ink); text-decoration:none; padding:4px 2px } header a.on { border-bottom:2px solid var(--accent) }
+  header { display:flex; gap:6px; align-items:center; padding:4px 20px; background:var(--card); border-bottom:3px solid var(--gold); box-shadow:var(--shadow); position:sticky; top:0; z-index:2; flex-wrap:wrap }
+  header .brand { display:flex; align-items:center; margin-right:14px; padding:0 } header .brand img { height:72px; width:auto; display:block }
+  header nav { display:flex; gap:4px; flex-wrap:wrap } header nav a { color:var(--ink); text-decoration:none; padding:6px 11px; border-radius:999px; font-weight:500 }
+  header nav a:hover { background:var(--accent-soft) } header nav a.on { background:var(--accent); color:#fff }
   header .spacer { flex:1 } header .meta { color:var(--muted); font-size:12px }
   main { max-width:1200px; margin:0 auto; padding:18px 20px 60px }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; box-shadow:var(--shadow) }
   h2 { font-size:17px; margin:0 0 10px } h3 { font-size:14px; margin:14px 0 6px }
   table { width:100%; border-collapse:collapse } th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top }
   th { font-size:12px; color:var(--muted); font-weight:600 } td.small, .small { font-size:12px; color:var(--muted) }
@@ -31,12 +35,14 @@
   .paper h1 { font-size:22px; margin:0 } .paper h4 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; border-bottom:1px solid #b9d3c7; color:#1d6b4b; margin:14px 0 6px; padding-bottom:2px }
   .paper .contact { color:#56675f } .paper .headline { font-weight:700; margin-top:4px } .paper .role { display:flex; justify-content:space-between; font-weight:700; margin-top:8px }
   .paper ul { margin:4px 0 4px 18px; padding:0 } .paper .sub { color:#56675f; font-style:italic }
+  @media (prefers-color-scheme: dark) { header nav a.on, header nav a.on:hover, button.primary { color:#0b1020; font-weight:600 } }
 </style>
 </head>
 <body>
 <header>
-  <b>Job Finder</b>
-  <a href="/" class="{{ 'on' if request.url.path == '/' }}">Jobs</a>
+  <a href="/" class="brand" title="Vail Job Finder"><img src="/static/logo-144.png" alt="Vail Job Finder" width="68" height="72"></a>
+  <nav aria-label="Main">
+  <a href="/" class="{{ 'on' if request.url.path == '/' or request.url.path.startswith('/jobs') }}">Jobs</a>
   <a href="/followups" class="{{ 'on' if request.url.path.startswith('/followups') }}">Follow-ups{% if open_followups %} ({{ open_followups }}){% endif %}</a>
   <a href="/apps" class="{{ 'on' if request.url.path.startswith('/apps') }}">Applications</a>
   <a href="/runs" class="{{ 'on' if request.url.path.startswith('/runs') }}">Runs</a>
@@ -44,6 +50,7 @@
   <a href="/settings" class="{{ 'on' if request.url.path.startswith('/settings') }}">Settings</a>
   <a href="/account" class="{{ 'on' if request.url.path.startswith('/account') }}">Account</a>
   {% if user and user.is_admin %}<a href="/admin/users" class="{{ 'on' if request.url.path.startswith('/admin') }}">Users</a>{% endif %}
+  </nav>
   <span class="spacer"></span>
   {% if last_run %}<span class="meta">Last scan {{ last_run.started_at.strftime('%b %d %H:%M') }} UTC · {{ last_run.new_jobs }} new{% if last_run.finished_at is none %} · running…{% endif %}</span>{% endif %}
   <form method="post" action="/run"><button class="primary">Scan now</button></form>

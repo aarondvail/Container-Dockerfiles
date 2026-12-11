@@ -12,6 +12,7 @@ import time
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import ai, db, documents, gmail, notify, users, vault
@@ -59,6 +60,8 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Job Finder", dependencies=[Depends(auth)], lifespan=lifespan)
+# Logo and icons. Mounted apps skip the auth dependency, so the login page can show them.
+app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 
 
 def back(request: Request, default: str = "/") -> RedirectResponse:
