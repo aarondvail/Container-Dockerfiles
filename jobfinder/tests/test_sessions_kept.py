@@ -82,3 +82,59 @@ def test_sign_in_page_shows_comparison(admin_client, fresh_db):
     fresh_db.execute("UPDATE site_logins SET diag=%s WHERE site='dice'", (json.dumps(diag),))
     page = admin_client.get("/logins/dice").text
     assert "What Job Finder saw" in page and "missing" in page and "auth.token" in page
+
+
+def test_check_waits_for_site_to_restore_sign_in(monkeypatch, tmp_path):
+    """Dice starts on its login page and signs you back in from storage a moment later."""
+    import http.server
+    import re
+    import threading
+
+    from playwright.sync_api import sync_playwright
+
+    from jobfinder import browser
+
+    pages = {
+        "/dashboard/profiles": "<script>location='/dashboard/login?redirectUrl=%2Fprofile'</script>",
+        "/dashboard/login": """<p>Log in</p><script>if (localStorage.getItem('refreshToken'))
+                                setTimeout(() => location='/profile', 3000)</script>""",
+        "/profile": "<h1>Your profile</h1>",
+    }
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers()
+            self.wfile.write(pages.get(self.path.split("?")[0], "").encode())
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setitem(browser.SITES, "dice", {**browser.SITES["dice"], "home": base, "check": base + "/dashboard/profiles",
+                                                "login_url": re.compile(r"/dashboard/login")})
+    try:
+        with sync_playwright() as pw:
+            ctx = pw.chromium.launch_persistent_context(str(tmp_path / "p"), headless=True)
+            assert browser._is_signed_in(ctx, "dice") == (False, "the site asked to sign in again")   # no token: out
+            page = ctx.new_page(); page.goto(base + "/profile"); page.evaluate("localStorage.setItem('refreshToken', 'x')"); page.close()
+            assert browser._is_signed_in(ctx, "dice") == (True, "")                                    # token: back in
+            ctx.close()
+    finally:
+        srv.shutdown()
+
+
+def test_after_sign_in_is_recorded(fresh_db, monkeypatch):
+    from jobfinder import browser, logins
+
+    def fake_check(ctx, site):
+        browser.LAST_SEEN[("_pending", site)] = {"at": "2026-12-11T23:00:00+00:00", "url": "https://www.dice.com/profile",
+                                                 "cookies": [], "local": ["refreshToken"], "session": ["tok"]}
+        return True, ""
+    monkeypatch.setattr(browser, "_is_signed_in", fake_check)
+    monkeypatch.setattr(logins, "fill_credentials", lambda page, ctx, site, e, p: logins._state(page, ctx, site))
+    m = logins.LoginManager()
+    r = m.start("dice", "a@b.c", "pw")
+    assert r["state"] == "signed_in"
+    assert "after sign-in" in fresh_db.query_one("SELECT diag FROM site_logins WHERE site='dice'")["diag"]

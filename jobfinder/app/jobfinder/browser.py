@@ -235,6 +235,9 @@ def last_seen(site: str) -> dict:
     return LAST_SEEN.get((str(profiles()), site), {})
 
 
+SIGN_IN_GRACE_MS = 10000
+
+
 def _is_signed_in(context, site: str) -> tuple[bool, str]:
     info = SITES[site]
     if info["cookie"]:
@@ -246,6 +249,14 @@ def _is_signed_in(context, site: str) -> tuple[bool, str]:
     try:
         page.goto(info["check"], wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(2500)
+        # Sites like Dice keep the sign-in in the page's storage and restore it with their own script a moment
+        # after loading, starting from the login page. Give that time before deciding you're signed out.
+        waited = 0
+        while info["login_url"].search(page.url) and waited < SIGN_IN_GRACE_MS:
+            page.wait_for_timeout(1000)
+            waited += 1000
+        if not info["login_url"].search(page.url) and waited:
+            page.wait_for_timeout(1000)     # let it settle on the page it went back to
         LAST_SEEN[("_pending", site)] = snapshot(context, site, page)
         problem = challenge_on(page)
         if problem:
