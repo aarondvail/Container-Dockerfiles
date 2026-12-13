@@ -36,8 +36,14 @@ CODE_INPUT = ('input[autocomplete="one-time-code"], input[name*="pin" i], input[
               'input[name*="code" i], input[id*="code" i], input[name*="otp" i], input[inputmode="numeric"]')
 EMAIL_INPUT = ('input#username, input[name="session_key"], input[type="email"], input[name="email"], '
                'input[name="__email"], input[autocomplete="username"]')
-SUBMIT = ('button[type="submit"], button[data-tn-element="auth-page-email-submit-button"], '
-          'button:has-text("Continue"), button:has-text("Sign in"), button:has-text("Verify"), button:has-text("Submit")')
+_NOT_SOCIAL = ':not(:has-text("Google")):not(:has-text("Apple")):not(:has-text("Facebook")):not(:has-text("Microsoft"))'
+# "Continue with Google" also says Continue: Job Finder signs in with your email, never through Google or Apple
+# (Google turns automated browsers away), so those buttons are never clicked.
+SUBMIT = ", ".join(f"{sel}{_NOT_SOCIAL}" for sel in (
+    'button[data-tn-element="auth-page-email-submit-button"]', 'button[type="submit"]', 'button:has-text("Continue")',
+    'button:has-text("Sign in")', 'button:has-text("Verify")', 'button:has-text("Submit")'))
+CODE_INSTEAD = ('a:has-text("code instead"), button:has-text("code instead"), a:has-text("with a code"), '
+                'button:has-text("with a code"), a:has-text("email me a code"), button:has-text("send a code")')
 IDLE_SECONDS = 600
 
 
@@ -176,6 +182,13 @@ def fill_credentials(page, ctx, site: str, email: str, password: str | None) -> 
                 link.click()
                 page.wait_for_timeout(2500)
         pw = _visible(page, 'input[type="password"]')
+        if not pw and not _visible(page, CODE_INPUT):
+            # Accounts that sign in with Google (Indeed calls it "securely powered by Google") have no password:
+            # ask the site to email a code instead.
+            link = _visible(page, CODE_INSTEAD)
+            if link:
+                link.click()
+                page.wait_for_timeout(3000)
     if pw and password:
         pw.fill(password)
         _click_submit(page)

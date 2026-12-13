@@ -50,8 +50,11 @@ SITES = {
     },
 }
 
+# Only wording that asks you to do something counts. Sign-in pages often carry fine print like "This site is
+# protected by reCAPTCHA", which is not a check, so the bare word "captcha" doesn't count.
 CHALLENGE = re.compile(
-    r"verify you are (a )?human|are you a robot|press (and|&) hold|captcha|just a moment\.\.\.|"
+    r"verify you are (a )?human|are you a robot|i'?m not a robot|press (and|&) hold|complete the (security )?(check|captcha)|"
+    r"solve (the|this) (captcha|puzzle)|prove you'?re (a )?human|just a moment\.\.\.|"
     r"security check|unusual activity|checkpoint/challenge|additional verification required",
     re.I,
 )
@@ -67,6 +70,7 @@ def challenge_on(page) -> str | None:
         body = page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)")
     except Exception:  # page navigated while reading
         return None
+    body = re.sub(r"(this site is )?protected by (re)?captcha[^.]*\.?", " ", body, flags=re.I)
     if CHALLENGE.search(title) or CHALLENGE.search(body):
         return "a human check"
     return None

@@ -330,8 +330,13 @@ def human_check(page) -> str | None:
     if found:
         return found
     for fr in page.frames:
-        if CAPTCHA_FRAME.search(fr.url or ""):
-            return "a human-verification checkbox"
+        if CAPTCHA_FRAME.search(fr.url or "") and "size=invisible" not in (fr.url or ""):
+            try:                                   # only a widget you can see counts (sites load hidden ones too)
+                box = fr.frame_element().bounding_box()
+            except Exception:
+                box = None
+            if box is None or (box["width"] >= 40 and box["height"] >= 40):
+                return "a human-verification checkbox"
     return None
 
 

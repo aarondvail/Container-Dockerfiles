@@ -138,3 +138,54 @@ def test_after_sign_in_is_recorded(fresh_db, monkeypatch):
     r = m.start("dice", "a@b.c", "pw")
     assert r["state"] == "signed_in"
     assert "after sign-in" in fresh_db.query_one("SELECT diag FROM site_logins WHERE site='dice'")["diag"]
+
+
+def test_indeed_google_account_signs_in_with_a_code(monkeypatch):
+    """Indeed's screens for a Google-linked account: never click 'Continue with Google'; take the emailed code."""
+    import http.server
+    import re
+    import threading
+
+    from playwright.sync_api import sync_playwright
+
+    from jobfinder import browser, logins
+
+    footer = "<p>This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.</p>"
+    pages = {
+        "/auth": """<h1>Ready to take the next step?</h1>
+            <button onclick="location='/google'">Continue with Google</button><button onclick="location='/apple'">Continue with Apple</button>
+            <form onsubmit="location='/welcome'; return false"><label>Email address *<input type="email" name="email"></label>
+            <button type="submit">Continue →</button></form>""" + footer,
+        "/welcome": """<h1>Welcome back</h1><p>Your email is securely powered by Google.</p>
+            <button onclick="location='/google'">Continue with Google</button>
+            <a href="/code">Sign in with a code instead</a>""" + footer,
+        "/code": """<p>We sent a code to your email.</p><input autocomplete="one-time-code" name="code"><button type="submit">Sign in</button>""",
+        "/google": "<h1>Google sign-in</h1>", "/apple": "<h1>Apple</h1>",
+    }
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers()
+            self.wfile.write(pages.get(self.path.split("?")[0], "").encode())
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setitem(browser.SITES, "indeed", {**browser.SITES["indeed"], "home": base, "login": base + "/auth",
+                                                  "login_url": re.compile(r"/auth|/welcome|/code")})
+    try:
+        with sync_playwright() as pw:
+            b = pw.chromium.launch()
+            ctx = b.new_context()
+            page = ctx.new_page()
+            page.goto(base + "/welcome")
+            assert browser.challenge_on(page) is None            # the reCAPTCHA fine print isn't a check
+            state, msg = logins.fill_credentials(page, ctx, "indeed", "aaron@example.com", None)
+            assert "/google" not in page.url and "/apple" not in page.url
+            assert page.url.endswith("/code") and state == "code_required", (page.url, state, msg)
+            b.close()
+    finally:
+        srv.shutdown()
