@@ -397,9 +397,14 @@ def start(job_id: str, kind: str, *args) -> bool:
 
     def run():
         _reporter.set(lambda step: _tasks[key].update(step=step))
+        began = dt.datetime.now(dt.timezone.utc)
         try:
             fn(job_id, *args)
             _tasks[key].update(state="done")
+            if kind == "package":
+                from . import prep
+
+                prep.record_duration((dt.datetime.now(dt.timezone.utc) - began).total_seconds())
         except Exception as e:
             log.warning("writing %s for %s failed: %s", kind, job_id, e)
             _tasks[key].update(state="error", error=str(e)[:400])

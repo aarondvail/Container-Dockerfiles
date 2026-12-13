@@ -15,6 +15,8 @@ from . import clock, db, documents, geo, pay, users
 log = logging.getLogger("jobfinder")
 
 _tried: dict[str, tuple[str, set]] = {}     # account schema -> (night, job ids tried that night)
+_now: dict[str, set] = {}                    # account schema -> job ids tried in a "Prepare now" run (present = running)
+_current: dict[str, str] = {}                # account schema -> job id being written by preparation
 
 
 def settings(p: dict | None = None) -> dict:
@@ -67,30 +69,77 @@ def busy() -> bool:
     return any(k[0] == schema and t.get("state") == "running" for k, t in list(documents._tasks.items()))
 
 
+def start_now() -> None:
+    """'Prepare now' on the Jobs list: the same queue as overnight, at any hour, until it's empty or you stop it."""
+    _now[users.schema()] = set()
+
+
+def stop_now() -> None:
+    _now.pop(users.schema(), None)
+
+
+def running_now() -> bool:
+    return users.schema() in _now
+
+
 def tick(when: dt.datetime | None = None) -> str | None:
     """Starts the next job's documents when it's time. Returns the job id it started, if any."""
     s = settings()
-    if not s["enabled"] or not in_window(s, when) or not documents.has_profile() or busy():
-        return None
-    night = _night(when)
     schema = users.schema()
-    if _tried.get(schema, ("", set()))[0] != night:
-        _tried[schema] = (night, set())
-    tried = _tried[schema][1]
+    forced = schema in _now
+    if not forced and (not s["enabled"] or not in_window(s, when)):
+        return None
+    if not documents.has_profile() or busy():
+        return None
+    if forced:
+        tried = _now[schema]
+    else:
+        night = _night(when)
+        if _tried.get(schema, ("", set()))[0] != night:
+            _tried[schema] = (night, set())
+        tried = _tried[schema][1]
     for job in candidates(s):
         if job["id"] in tried:
             continue
         tried.add(job["id"])
-        log.info("[%s] overnight: writing documents for %s at %s (fit %s)", users.current.get()["username"],
-                 job["title"], job["company"], job["fit"])
+        log.info("[%s] %s: writing documents for %s at %s (fit %s)", users.current.get()["username"],
+                 "prepare now" if forced else "overnight", job["title"], job["company"], job["fit"])
+        _current[schema] = job["id"]
         documents.start(job["id"], "package")
         return job["id"]
+    if forced:
+        stop_now()                     # queue done
     return None
+
+
+def record_duration(seconds: float) -> None:
+    """Keeps the last 20 successful preparations' times for the average shown on the Jobs list."""
+    times = (db.get_setting("prepTimes") or [])[-19:] + [round(seconds, 1)]
+    db.set_setting("prepTimes", times)
+
+
+def average_seconds() -> float | None:
+    times = db.get_setting("prepTimes") or []
+    return sum(times) / len(times) if times else None
 
 
 def status() -> dict:
     s = settings()
-    waiting = candidates(s, limit=500) if s["enabled"] else []
-    ready = db.query_one("SELECT count(*) n FROM jobs j JOIN resumes r ON r.job_id = j.id "
-                         "WHERE j.status IN ('new','saved') AND j.fit >= %s", (s["minFit"],))["n"]
-    return {"waiting": len(waiting), "ready": ready, "now": in_window(s)}
+    waiting = len(candidates(s, limit=2000))
+    where = ["j.status IN ('new','saved')", "NOT j.paused", "j.fit >= %s"]
+    params: list = [s["minFit"]]
+    for clause, extra in (pay.sql_filter(), geo.sql_filter()):
+        where.append(clause)
+        params += extra
+    total = db.query_one(f"SELECT count(*) n FROM jobs j WHERE {' AND '.join(where)}", params)["n"]
+    avg = average_seconds()
+    schema = users.schema()
+    cur_id = _current.get(schema)
+    t = documents.task(cur_id, "package") if cur_id else None
+    current = None
+    if t and t.get("state") == "running":
+        job = db.query_one("SELECT title, company FROM jobs WHERE id=%s", (cur_id,)) or {}
+        current = {"id": cur_id, "title": job.get("title", ""), "company": job.get("company", ""), "step": t.get("step", "")}
+    return {"total": total, "waiting": waiting, "ready": max(0, total - waiting), "now": in_window(s),
+            "enabled": s["enabled"], "minFit": s["minFit"], "start": s["start"], "end": s["end"],
+            "avg": avg, "eta": avg * waiting if avg else None, "running": running_now(), "current": current}

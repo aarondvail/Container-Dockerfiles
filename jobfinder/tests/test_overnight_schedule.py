@@ -132,3 +132,32 @@ def test_indeed_by_email_only(fresh_db, admin_client, monkeypatch):
     assert 'name="sources" value="indeed"' not in page                            # no Indeed scan checkbox
     assert "not run" in page                                                       # the old Indeed saved search
     assert "/logins/indeed" not in page                                            # no Indeed sign-in row
+
+
+def test_prepare_now_from_jobs_list(fresh_db, admin_client, monkeypatch):
+    monkeypatch.setenv("GEOCODER", "off")
+    from jobfinder import prep
+
+    db = fresh_db
+    _profile()
+    _job(db, "a", 92); _job(db, "b", 88); _job(db, "c", 50)
+    admin_client.get("/")                                             # scores everything from the profile once...
+    for jid, f in (("a", 92), ("b", 88), ("c", 50)):                  # ...then fix the fits this test needs
+        db.execute("UPDATE jobs SET fit=%s WHERE id=%s", (f, jid))
+    page = admin_client.get("/").text
+    assert "Prepare now" in page and "fit 80+" in page
+    s = prep.status()
+    assert (s["total"], s["ready"], s["waiting"], s["avg"]) == (2, 0, 2, None)
+    admin_client.post("/prep/start")                                  # daytime is fine: it doesn't wait for the night
+    for _ in range(80):                                               # the scheduler's ticks, sped up
+        if not prep.busy():
+            prep.tick()
+        if not prep.running_now() and not prep.busy():
+            break
+        time.sleep(0.25)
+    s = prep.status()
+    assert (s["ready"], s["waiting"], s["running"]) == (2, 0, False), s
+    assert s["avg"] is not None and s["avg"] >= 0
+    page = admin_client.get("/").text
+    assert "average per job" in page and "Prepare now" in page
+    assert "fit 80+" in admin_client.get("/prep-panel").text

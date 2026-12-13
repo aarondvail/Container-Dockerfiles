@@ -1,0 +1,21 @@
+{# Preparation panel on the Jobs list; refreshed by the page from /prep-panel while it runs. #}
+{% macro dur(sec) %}{% if sec is none %}—{% elif sec < 90 %}{{ sec|round|int }} sec{% elif sec < 5400 %}{{ (sec / 60)|round|int }} min{% else %}{{ '%.1f'|format(sec / 3600) }} hr{% endif %}{% endmacro %}
+<div class="prep" data-running="{{ '1' if prep.running or prep.current else '0' }}">
+  <div class="prep-stats">
+    <div><b>{{ prep.total }}</b><span>job{{ 's' if prep.total != 1 }} with fit {{ prep.minFit }}+</span></div>
+    <div><b>{{ prep.ready }}</b><span>have their documents</span></div>
+    <div><b>{{ prep.waiting }}</b><span>waiting</span></div>
+    <div><b>{{ dur(prep.avg) }}</b><span>average per job</span></div>
+    {% if prep.waiting and prep.eta %}<div><b>~{{ dur(prep.eta) }}</b><span>for the rest</span></div>{% endif %}
+  </div>
+  <div class="prep-actions">
+    {% if prep.current %}<span class="small">Writing: <b>{{ prep.current.title }}</b> at {{ prep.current.company }}{% if prep.current.step %} · {{ prep.current.step }}{% endif %}…</span>{% endif %}
+    {% if prep.running %}
+      <form method="post" action="/prep/stop"><button>Stop</button></form>
+    {% else %}
+      <form method="post" action="/prep/start"><button class="primary" {{ '' if prep.waiting else 'disabled' }}
+        title="The same as Overnight preparation, right now: one job at a time, best fit first">Prepare now</button></form>
+    {% endif %}
+    <span class="small">Overnight {{ 'on, ' ~ prep.start ~ '–' ~ prep.end if prep.enabled else 'off' }} · <a href="/profile#overnight">settings</a></span>
+  </div>
+</div>

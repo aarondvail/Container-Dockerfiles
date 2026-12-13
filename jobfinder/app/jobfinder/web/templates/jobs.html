@@ -25,6 +25,7 @@
     <span class="small" id="filter-busy" hidden>Updating…</span>
   </form>
 </div>
+<div class="card" id="prep-card" style="padding:12px 16px">{% include "_prep_panel.html" %}</div>
 <div id="results">
 {% include "_job_rows.html" %}
 </div>
@@ -56,6 +57,11 @@
   .acts .btn, .acts button { padding:3px 6px; font-size:12px; text-align:center; text-decoration:none; width:100% }
   @media (max-width: 900px) { .col-src, .col-date { display:none } }
   .docs { margin-top:2px } .docs:empty { display:none }
+  .prep { display:flex; flex-wrap:wrap; gap:12px 24px; align-items:center; justify-content:space-between }
+  .prep-stats { display:flex; flex-wrap:wrap; gap:8px 26px }
+  .prep-stats div { display:flex; flex-direction:column } .prep-stats b { font-size:20px; line-height:1.2 }
+  .prep-stats span { font-size:12px; color:var(--muted) }
+  .prep-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center }
 </style>
 <script>
 // Live filters: every change re-asks the server for just the results and swaps them in, keeping your cursor.
@@ -97,6 +103,12 @@
       const d = await r.json(); cell(b.dataset.job, d);   // errors show in the row (hover for the reason)
     } finally { b.disabled = false; }
   });
+  // Preparation panel: refresh while it's working
+  const prepCard = document.getElementById('prep-card');
+  setInterval(async () => {
+    if (!prepCard || !prepCard.querySelector('[data-running="1"]')) return;
+    const r = await fetch('/prep-panel'); if (r.ok) prepCard.innerHTML = await r.text();
+  }, 5000);
   setInterval(async () => {
     const ids = [...out.querySelectorAll('.docs[data-state="running"]')].map(e => e.dataset.job);
     if (!ids.length) return;

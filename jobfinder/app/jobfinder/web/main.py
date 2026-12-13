@@ -157,6 +157,7 @@ def jobs(request: Request, status: str = "new", source: str = "", q: str = "", r
                far=far, geo_cfg=gs, geo_on=geo.active(gs), sorts=SORTS, docs=docs,
                f={"status": status, "source": source, "q": q, "remote": remote, "min_pay": min_pay, "sort": sort,
                   "show_paused": show_paused, "show_below": show_below, "min_fit": min_fit, "show_far": show_far})
+    ctx["prep"] = prep.status()
     if partial:                        # live filtering: just the results, swapped in by the page's script
         return templates.TemplateResponse(request, "_job_rows.html", ctx)
     return render(request, "jobs.html", **ctx)
@@ -191,6 +192,25 @@ def job_package(request: Request, job_id: str):
     if "json" in request.headers.get("accept", ""):
         return _docs_state([job_id])[job_id]
     return _job_done(job_id, "Writing your résumé and cover letter. This page updates when they're ready.")
+
+
+@app.post("/prep/start")
+def prep_start(request: Request):
+    """Runs the Overnight preparation queue now (one job at a time, best fit first)."""
+    prep.start_now()
+    prep.tick()                        # the first job starts straight away; the scheduler starts the rest
+    return back(request)
+
+
+@app.post("/prep/stop")
+def prep_stop(request: Request):
+    prep.stop_now()                    # the job being written finishes; no new one starts
+    return back(request)
+
+
+@app.get("/prep-panel", response_class=HTMLResponse)
+def prep_panel(request: Request):
+    return templates.TemplateResponse(request, "_prep_panel.html", {"prep": prep.status()})
 
 
 @app.get("/docs-status")
