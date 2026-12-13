@@ -6,7 +6,7 @@ DEFAULT_SETTINGS = {
             "devsecops", "devops engineer", "platform engineer", "site reliability engineer",
             "release engineer", "cloud engineer", "devops manager", "devsecops manager", "IT manager",
         ],
-        "sources": {"himalayas": True, "linkedin": True, "indeed": True, "dice": True},
+        "sources": {"himalayas": True, "linkedin": True, "indeed": False, "dice": True},   # Indeed: by email only
         "excludeWords": ["account executive", "account manager", "sales", "react native",
                          "ios engineer", "android", "marketing"],
         "excludeCompanies": [],

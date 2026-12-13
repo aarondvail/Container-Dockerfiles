@@ -18,7 +18,8 @@
     </div>
     <h3>Sources for phrase searches</h3>
     <p class="small">Saved searches and email alerts always run, whatever is ticked here.</p>
-    {% for s in ['himalayas','linkedin','indeed','dice'] %}<label class="inline"><input type="checkbox" name="sources" value="{{ s }}" {{ 'checked' if crit.sources.get(s) }}> {{ s|capitalize }}</label>{% endfor %}
+    {% for s in ['himalayas','linkedin','dice'] %}<label class="inline"><input type="checkbox" name="sources" value="{{ s }}" {{ 'checked' if crit.sources.get(s) }}> {{ s|capitalize }}</label>{% endfor %}
+    <span class="small">Indeed: by email, see <a href="#indeed">Indeed job alerts</a> at the bottom.</span>
     <h3>Employment types</h3>
     {% for t in ['Full Time','Contractor','Part Time','Intern'] %}<label class="inline"><input type="checkbox" name="types" value="{{ t }}" {{ 'checked' if t in crit.types }}> {{ t }}</label>{% endfor %}
     <div class="row" style="margin-top:10px">
@@ -39,7 +40,7 @@
     <tr><th>Site</th><th>Name</th><th>Address</th><th>Pages</th><th>On</th><th>Use my sign-in</th><th>Last run</th><th></th></tr>
     {% for s in searches %}
     <tr><form method="post" action="/settings/searches/{{ s.id }}">
-      <td>{{ s.site|capitalize }}</td>
+      <td>{{ s.site|capitalize }}{% if s.site == 'indeed' %}<br><span class="pill warn" title="Indeed comes by email now: make this an Indeed job alert (bottom of this page)">not run</span>{% endif %}</td>
       <td><input name="name" value="{{ s.name }}" size="18"></td>
       <td><input name="url" value="{{ s.url }}" style="width:100%"></td>
       <td><input type="number" name="max_pages" value="{{ s.max_pages }}" min="1" max="10" style="width:55px"></td>
@@ -50,7 +51,7 @@
     </form></tr>
     {% endfor %}
     <tr><form method="post" action="/settings/searches">
-      <td><select name="site"><option value="linkedin">LinkedIn</option><option value="indeed">Indeed</option><option value="dice">Dice</option></select></td>
+      <td><select name="site"><option value="linkedin">LinkedIn</option><option value="dice">Dice</option></select></td>
       <td><input name="name" placeholder="Name" required size="18"></td>
       <td><input name="url" placeholder="https://…" required style="width:100%"></td>
       <td><input type="number" name="max_pages" value="3" min="1" max="10" style="width:55px"></td>
@@ -71,7 +72,7 @@
     Automated use of a signed-in account can go against a site's terms and may get the account limited.</p>
   <table>
     <tr><th>Site</th><th>Status</th><th>Use sign-in</th><th>Mode</th><th></th></tr>
-    {% for l in logins %}
+    {% for l in logins if l.site != 'indeed' %}
     <tr><form method="post" action="/settings/logins/{{ l.site }}">
       <td><b>{{ l.site|capitalize }}</b><br><a href="/logins/{{ l.site }}">Sign in…</a></td>
       <td><span class="pill {{ 'ok' if l.status == 'signed in' else ('bad' if l.status in ['blocked','needs sign-in'] else '') }}">{{ l.status }}</span>
@@ -225,9 +226,62 @@
       <label>LinkedIn job pages per scan <input type="number" name="linkedin_detail" value="{{ limits.linkedinDetailFetches }}" style="width:70px"></label>
       <label>Seconds between LinkedIn requests <input type="number" step="0.5" name="spacing" value="{{ limits.linkedinSpacingSeconds }}" style="width:70px"></label>
       <label>Stored postings re-checked per scan <input type="number" name="posting_checks" value="{{ limits.postingChecks }}" style="width:70px"></label>
-      <label>Indeed/Dice job pages per scan <input type="number" name="detail_per_site" value="{{ limits.detailFetchesPerSite }}" style="width:70px"></label>
+      <label>Dice job pages per scan <input type="number" name="detail_per_site" value="{{ limits.detailFetchesPerSite }}" style="width:70px"></label>
     </div>
     <p><button class="primary">Save schedule</button></p>
   </form>
 </div>
+<div class="card" id="indeed">
+  <h2>Indeed job alerts (by email)</h2>
+  <p class="small">Indeed protects its pages with a Cloudflare check that turns automated browsers away, so Job Finder doesn't
+    scan Indeed. Instead, Indeed emails you new jobs and Job Finder reads those emails with Gmail: each job is added,
+    scored and filtered like any other, marked “alert” under Source.</p>
+  <p class="small">Right now: Gmail is <b>{{ 'connected' if gmail_ok else 'not connected' }}</b>{% if not gmail_ok %} (<a href="/gmail">connect it</a> first){% endif %};
+    {{ indeed.week }} Indeed job{{ 's' if indeed.week != 1 }} from alert emails in the last 7 days{% if gm.lastAlertScanAt %};
+    alert emails last read {{ gm.lastAlertScanAt|when('%b %d %H:%M') }}{% endif %}.</p>
+
+  <h3>1. Create an alert for each of your searches</h3>
+  <ol>
+    <li>In <b>your own browser</b>, go to <a href="https://www.indeed.com" target="_blank" rel="noopener">indeed.com</a> and sign in
+      (Continue with Google is fine there).</li>
+    <li>In the <b>What</b> box, type one of your search phrases. Yours are:
+      {% for q in crit.queries %}<code>{{ q }}</code>{{ ', ' if not loop.last }}{% endfor %}.</li>
+    <li>In the <b>Where</b> box, type <code>Remote</code>, or a city, state or ZIP code for onsite and hybrid jobs.</li>
+    <li>Press <b>Search</b>.</li>
+    <li>Scroll to the <b>bottom of the first page</b> of results. There's a box for your email address: make sure it's the
+      Gmail address connected to Job Finder.</li>
+    <li>Click <b>Activate</b>. If Indeed asks, open its confirmation email and confirm the alert.</li>
+    <li>Repeat for each search phrase, and for each place you'd consider (one alert per phrase and place).</li>
+  </ol>
+
+  <h3>2. Set how often, change or pause alerts</h3>
+  <ol>
+    <li>On indeed.com, open your account menu → <b>Settings</b> → <b>Communications settings</b> → <b>Email</b>.</li>
+    <li>Under <b>Job and company alerts</b> you'll see every alert.</li>
+    <li>Click the <b>pencil icon</b> to change an alert's job title, location or frequency. Choose <b>Daily</b> (the other
+      choice is weekly), so new jobs reach Job Finder within a day.</li>
+    <li>Use the <b>toggle</b> to pause an alert, and again to turn it back on.</li>
+    <li>To delete an alert for good, open one of its emails and click <b>Unsubscribe from this email</b>. Each alert is
+      deleted separately.</li>
+  </ol>
+
+  <h3>3. Make sure Job Finder sees the emails</h3>
+  <ol>
+    <li>Indeed's alerts come from {% for a in gm.alertSenders.indeed %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %}.
+      If yours come from another address, add it to <b>Indeed alert senders</b> in the <a href="#gmail">Gmail</a> section above.</li>
+    <li>Keep them out of <b>Spam</b>: if one lands there, open it and click <b>Report not spam</b>. Gmail filters that
+      archive or label them are fine; Job Finder finds them anywhere except Spam and Trash.</li>
+    <li>They're read on the <b>Gmail</b> schedule in <a href="#schedule">Schedule and limits</a>, or press <b>Check Gmail now</b>.</li>
+    <li>To confirm it's working: on the <a href="/runs">Runs</a> page, the <b>From alerts</b> column counts jobs found in
+      alert emails, and the jobs show “alert:” with the alert's name under Source on the Jobs list.</li>
+  </ol>
+
+  <h3>Good to know</h3>
+  <ul class="small">
+    <li>No new matching jobs means no email that day: that's normal. If an alert stays quiet for days, broaden its words or place.</li>
+    <li>Alert emails carry a short snippet, not the full description, so the fit score counts fewer skills for these jobs.</li>
+    <li>Indeed jobs open on Indeed in your browser. Your tailored résumé and cover letter are on the job's page in Job Finder.</li>
+  </ul>
+</div>
+
 {% endblock %}

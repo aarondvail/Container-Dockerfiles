@@ -237,7 +237,7 @@ class Scan:
                     self.problem(f"LinkedIn stopped answering job-page requests ({e}); some roles were saved without descriptions.")
                     break
         per_site = int(self.limits.get("detailFetchesPerSite", 15))
-        for site, mod in (("Indeed", indeed), ("Dice", dice)):
+        for site, mod in (("Dice", dice),):          # Indeed's pages aren't opened (see run)
             todo = [j for j in jobs if j.source == site and j.partial][:per_site]
             if not todo:
                 continue
@@ -368,8 +368,8 @@ class Scan:
                 steps.append(("Himalayas", self.run_himalayas))
             if do_jobs:
                 steps.append(("LinkedIn", lambda: self.run_linkedin(b, by_site["linkedin"])))
-            if do_jobs and (self.crit["sources"].get("indeed") or by_site["indeed"]):
-                steps.append(("Indeed", lambda: self.run_browser_site(b, "indeed", by_site["indeed"])))
+            # Indeed isn't scanned: its Cloudflare check turns automated browsers away, so Indeed jobs come from its
+            # job-alert emails instead (read with Gmail below). See "Indeed job alerts" at the bottom of Settings.
             if do_jobs and (self.crit["sources"].get("dice") or by_site["dice"]):
                 steps.append(("Dice", lambda: self.run_browser_site(b, "dice", by_site["dice"])))
             if do_email:

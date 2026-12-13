@@ -652,7 +652,9 @@ def settings(request: Request, saved: str = ""):
                   watch=db.query("SELECT * FROM watch ORDER BY name"),
                   claude_key=bool(os.environ.get("ANTHROPIC_API_KEY")), vault_ok=vault.available(),
                   ai=ai.describe(), ai_tasks=ai.TASKS, ai_pulled=ai.pulled_models(), ai_mine=ai.account_models(),
-                  ai_server={t: ai.server_model(t) for t in ai.TASKS})
+                  ai_server={t: ai.server_model(t) for t in ai.TASKS},
+                  indeed={"week": db.query_one("SELECT count(*) n FROM jobs WHERE source='Indeed' AND alert_name IS NOT NULL "
+                                               "AND found_at > now() - interval '7 days'")["n"]})
 
 
 def done(section: str) -> RedirectResponse:

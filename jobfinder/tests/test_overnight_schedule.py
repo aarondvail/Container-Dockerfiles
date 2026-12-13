@@ -115,3 +115,20 @@ def test_schedule_and_overnight_forms(admin_client):
     assert 'value="75"' in page and 'value="20:00"' in page and "Overnight preparation" in page
     assert "Learned answers" in page
     assert c.get("/profile/answers").status_code == 200
+
+
+def test_indeed_by_email_only(fresh_db, admin_client, monkeypatch):
+    from jobfinder import scanner
+
+    calls = []
+    for name in ("run_himalayas", "run_linkedin", "run_browser_site", "run_alerts", "check_postings"):
+        monkeypatch.setattr(scanner.Scan, name, (lambda n: lambda self, *a, **k: calls.append((n, a[1:2])))(name))
+    fresh_db.update_setting("criteria", sources={"himalayas": False, "linkedin": True, "indeed": True, "dice": False})
+    fresh_db.execute("INSERT INTO saved_searches (site, name, url) VALUES ('indeed', 'Old one', 'https://www.indeed.com/jobs?q=devops')")
+    scanner.run_scan("test", "jobs")
+    assert not any(n == "run_browser_site" and a == ("indeed",) for n, a in calls)   # never opens Indeed
+    page = admin_client.get("/settings").text
+    assert "Indeed job alerts (by email)" in page and "Communications settings" in page and "Activate" in page
+    assert 'name="sources" value="indeed"' not in page                            # no Indeed scan checkbox
+    assert "not run" in page                                                       # the old Indeed saved search
+    assert "/logins/indeed" not in page                                            # no Indeed sign-in row
