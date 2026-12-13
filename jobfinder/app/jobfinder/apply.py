@@ -455,16 +455,19 @@ class ApplyManager:
 
             self._set("running", "Finding the employer's application link on Himalayas…")
             try:
-                link, why = himalayas.employer_link(s["page"], url) if s["signed_in"] else (None, "signed_out")
+                link, why = himalayas.employer_link_http(url, s["ctx"].cookies() if s["signed_in"] else [])
             except Exception:
                 link, why = None, "none"
             if link:
                 db.execute("UPDATE jobs SET board_url=url, url=%s, link_checked_at=now() WHERE id=%s", (link, job["id"]))
                 url = link
-            elif why == "signed_out":
-                return self._set("needs_you", "Himalayas only shows where to apply when you're signed in, and Job Finder's "
-                                 "Himalayas sign-in isn't working. Sign in again under Settings → Site sign-ins → Himalayas "
-                                 "(importing your browser's cookies works), then press Continue.")
+            else:
+                # Never open himalayas.app here: its human check turns this browser away. Ask for the link instead.
+                why_text = {"signed_out": "Job Finder's Himalayas sign-in has ended",
+                            "blocked": "Himalayas answered with its human check"}.get(why, "Himalayas didn't show it")
+                return self._set("needs_link", f"This job doesn't have the employer's application link yet ({why_text}). "
+                                 "Open the posting on Himalayas in your own browser, copy the Apply link (it goes to the "
+                                 "employer's site), and paste it below.")
         self._set("running", f"Opening the posting{' (signed in)' if s['signed_in'] and url == job['url'] else ''}…")
         try:
             s["page"].goto(url, wait_until="domcontentloaded", timeout=45000)

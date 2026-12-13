@@ -9,13 +9,13 @@
     {% if prep.waiting and prep.eta %}<div><b>~{{ dur(prep.eta) }}</b><span>for the rest</span></div>{% endif %}
   </div>
   <div class="prep-actions">
-    {% if prep.current %}<span class="small">Writing: <b>{{ prep.current.title }}</b> at {{ prep.current.company }}{% if prep.current.step %} · {{ prep.current.step }}{% endif %}…</span>{% endif %}
+    {% for c in prep.current %}<div class="small">Writing: <b>{{ c.title }}</b> at {{ c.company }}{% if c.step %} · {{ c.step }}{% endif %}…</div>{% endfor %}
     {% if prep.running %}
       <form method="post" action="/prep/stop"><button>Stop</button></form>
     {% else %}
       <form method="post" action="/prep/start"><button class="primary" {{ '' if prep.waiting else 'disabled' }}
         title="The same as Overnight preparation, right now: one job at a time, best fit first">Prepare now</button></form>
     {% endif %}
-    <span class="small">Overnight {{ 'on, ' ~ prep.start ~ '–' ~ prep.end if prep.enabled else 'off' }} · <a href="/profile#overnight">settings</a></span>
+    <span class="small">{% if prep.k8s %}Kubernetes: {{ prep.at_once }} at a time · {% endif %}Overnight {{ 'on, ' ~ prep.start ~ '–' ~ prep.end if prep.enabled else 'off' }} · <a href="/profile#overnight">settings</a></span>
   </div>
 </div>

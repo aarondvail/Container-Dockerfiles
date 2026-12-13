@@ -17,6 +17,15 @@
       <button name="status" value="saved">Save</button><button name="status" value="applied">Applied</button>
       <button name="status" value="hidden">Hide</button><button name="status" value="new">Back to new</button>
     </form></p>
+  {% if 'himalayas.app/' in job.url %}
+  <form method="post" action="/jobs/{{ job.id }}/apply-link" class="row notice" style="margin:8px 0">
+    <span class="small">This job still has its Himalayas link. Open it on Himalayas in your browser, copy the Apply link
+      (it goes to the employer's site) and paste it here, so Open and Auto apply go straight there:</span>
+    <input name="link" placeholder="https://careers.example.com/job/..." style="flex:1 1 320px" required>
+    <button class="primary">Save link</button>
+  </form>
+  {% elif job.board_url %}<p class="small" style="margin:4px 0">Found on <a href="{{ job.board_url }}" target="_blank" rel="noopener">Himalayas</a>;
+    links above go to the employer's own application.</p>{% endif %}
   {% if job.fit is not none %}{% set fl = fit_label(job.fit) %}
   <p class="small" style="margin:6px 0"><b>Fit {{ job.fit }}/100</b>{% if fl[0] %} ({{ fl[0] }}){% endif %}: {{ job.fit_why|join(' · ') }}.
     <a href="/profile">Your Profile</a> (target titles, skills, pay) and Settings → Criteria set the score.</p>{% endif %}

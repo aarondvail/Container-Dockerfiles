@@ -281,17 +281,27 @@ class Scan:
         if not rows:
             return
         try:
-            page = b.signed_in("himalayas").new_page()
+            ctx = b.signed_in("himalayas")
+            page = ctx.new_page()
+            cookies = ctx.cookies()
         except LoginInProgress:
             return
         found = 0
+        use_browser = True
         try:
             for r in rows:
                 try:
-                    link, why = himalayas.employer_link(page, r["url"])
+                    link, why = himalayas.employer_link_http(r["url"], cookies)      # a plain request first
+                    if not link and why in ("none", "blocked") and use_browser:
+                        link, why = himalayas.employer_link(page, r["url"])
                 except Exception as e:
                     log.info("Himalayas apply link for %s: %s", r["id"], e)
                     continue
+                if why == "blocked":
+                    self.problem("Himalayas showed its human check, so some Himalayas jobs still have Himalayas links. "
+                                 "Job Finder doesn't try to get past it: open such a job and paste the employer's "
+                                 "Apply link (the box on the job's page).")
+                    break
                 if why == "signed_out":
                     self.problem("Himalayas jobs keep their Himalayas link: your Himalayas sign-in has ended. Sign in again "
                                  "under Settings → Site sign-ins (importing your browser's cookies works).")

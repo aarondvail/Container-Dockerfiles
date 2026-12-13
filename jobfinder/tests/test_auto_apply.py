@@ -254,10 +254,14 @@ def test_scan_swaps_himalayas_links(fresh_db, monkeypatch):
     monkeypatch.setattr(logins, "login_rows", lambda: {"himalayas": {"enabled": True}})
     links = {"devops": ("https://boards.greenhouse.io/co/jobs/1", ""), "sre": (None, "none")}
     monkeypatch.setattr(himalayas, "employer_link", lambda page, url: links["devops" if "devops" in url else "sre"])
+    monkeypatch.setattr(himalayas, "employer_link_http", lambda url, cookies: (None, "none"))
 
     class FakeCtx:
         def new_page(self):
             return type("P", (), {"close": lambda self: None})()
+
+        def cookies(self):
+            return []
 
     class FakeBrowsers:
         def signed_in(self, site):
@@ -293,3 +297,64 @@ def test_checkbox_human_check_is_reported():
 
     assert apply.human_check(Page()) == "a human-verification checkbox"
     assert apply._site_of("https://himalayas.app/companies/x/jobs/y") == "himalayas"
+
+
+
+def test_himalayas_lookup_by_plain_request(site):
+    from jobfinder.sources import himalayas
+
+    PAGES["/companies/avaya/jobs/devops"] = """<html><body><a href="https://twitter.com/avaya">Twitter</a>
+        <div class="Modal_root"><a href="https://careers.avaya.com/job/123">Apply on company website</a></div></body></html>"""
+    PAGES["/companies/blocked/jobs/x"] = "<html><head><title>Just a moment...</title></head><body>Checking your browser</body></html>"
+    assert himalayas.employer_link_http(site + "/companies/avaya/jobs/devops", []) == ("https://careers.avaya.com/job/123", "")
+    assert himalayas.employer_link_http(site + "/companies/blocked/jobs/x", []) == (None, "blocked")
+
+
+def test_auto_apply_asks_for_link_instead_of_opening_himalayas(fresh_db, site, monkeypatch):
+    monkeypatch.setenv("GEOCODER", "off")
+    from fastapi.testclient import TestClient
+
+    from conftest import login
+    from jobfinder import apply, documents
+    from jobfinder.sources import himalayas
+    from jobfinder.web import main
+
+    db = fresh_db
+    p = documents.get_profile()
+    p.update({"name": "Aaron Vail", "email": "a@example.com",
+              "experience": [{"title": "DevOps", "company": "Acme", "dates": "2019 - Present", "bullets": ["x"]}],
+              "answers": {"workAuthorized": "Yes", "custom": []}, "docDefaults": {"resume": "base", "cover": "none"}})
+    documents.save_profile(p)
+    db.execute("INSERT INTO jobs (id, title, company, company_slug, url, source, dedupe_key) VALUES "
+               "('av--1', 'DevOps Engineer', 'Avaya', 'avaya', 'https://himalayas.app/companies/avaya/jobs/devops?utm_source=api', 'Himalayas', 'av')")
+    monkeypatch.setattr(himalayas, "employer_link_http", lambda url, cookies: (None, "blocked"))
+    m = apply.ApplyManager()
+    monkeypatch.setattr(apply, "manager", m)
+    try:
+        m.start("av--1")
+        st = _wait(m, {"needs_link", "needs_you", "ready", "error"})
+        assert st["state"] == "needs_link", st
+        assert "himalayas.app" not in (st.get("url") or "")                    # never opened Himalayas
+        c = login(TestClient(main.app))
+        page = c.get("/apply/av--1").text
+        assert "Use this link and continue" in page and "Open on Himalayas" in page
+        r = c.post("/jobs/av--1/apply-link", data={"link": "https://himalayas.app/x", "then": "apply"})
+        assert "isn" in r.text                                                 # a Himalayas link is refused
+        c.post("/jobs/av--1/apply-link", data={"link": site + "/apply1", "then": "apply"})
+        row = db.query_one("SELECT url, board_url FROM jobs WHERE id='av--1'")
+        assert row["url"] == site + "/apply1" and row["board_url"].startswith("https://himalayas.app/")
+        st = _wait(m, {"needs_you", "ready", "error"})
+        assert st["url"].startswith(site), st                                   # carried on at the employer's form
+    finally:
+        m.call(m._close)
+
+
+def test_himalayas_sales_popup_is_ignored():
+    from jobfinder.sources import himalayas
+
+    links = [
+        {"href": "https://checkout.stripe.com/pay/abc", "host": "checkout.stripe.com", "text": "Apply with Himalayas AI", "dialog": True},
+        {"href": "https://ai-tools.example/upgrade", "host": "ai-tools.example", "text": "Upgrade to Pro and apply faster", "dialog": True},
+        {"href": "https://careers.avaya.com/job/123", "host": "careers.avaya.com", "text": "Apply on company website", "dialog": False},
+    ]
+    assert himalayas._pick(links) == "https://careers.avaya.com/job/123"

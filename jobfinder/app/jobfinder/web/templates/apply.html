@@ -7,6 +7,7 @@
     · <a href="/jobs/{{ job.id }}#docs">résumé and cover letter</a></p>
 </div>
 
+{% if request.query_params.get('msg') and request.query_params.get('msg') != 'profile' %}<div class="notice bad">{{ request.query_params.get('msg') }}</div>{% endif %}
 {% if request.query_params.get('msg') == 'profile' %}<div class="notice bad">Fill in your <a href="/profile">Profile</a> first: Auto apply answers from it.</div>{% endif %}
 
 {% if not mine or st.state in ('none',) %}
@@ -35,11 +36,20 @@
 
 <div class="card" id="apply-status" data-sig="{{ st.state }}|{{ (st.unknown or [])|map(attribute='id')|join(',') }}">
   {% set pills = {'preparing': ('Getting documents ready', ''), 'starting': ('Starting', ''), 'running': ('Working', ''),
+                  'needs_link': ('Needs the employer link', 'warn'),
                   'needs_you': ('Needs you', 'warn'), 'ready': ('Ready to submit', 'ok'), 'submitted': ('Submitted', 'ok'),
                   'error': ('Stopped', 'bad')} %}
   {% set pl = pills.get(st.state, (st.state, '')) %}
   <p style="margin:0 0 8px"><span class="pill {{ pl[1] }}" id="st-pill">{{ pl[0] }}</span> <span id="st-msg">{{ st.message }}</span></p>
 
+  {% if st.state == 'needs_link' %}
+  <form method="post" action="/jobs/{{ job.id }}/apply-link" class="row" style="margin:6px 0 4px">
+    <input type="hidden" name="then" value="apply">
+    <a class="btn" href="{{ job.board_url or job.url }}" target="_blank" rel="noopener">Open on Himalayas</a>
+    <input name="link" placeholder="https://careers.example.com/job/..." style="flex:1 1 360px" required autofocus>
+    <button class="primary">Use this link and continue</button>
+  </form>
+  {% endif %}
   {% if st.state == 'needs_you' and st.unknown %}
   <form method="post" action="/apply-control/answer" class="qa">
     {% for u in st.unknown %}
@@ -73,12 +83,12 @@
       <form method="post" action="/apply-control/continue"><button>Continue</button></form>
     {% endif %}
     {% if st.state == 'submitted' %}<a class="btn" href="/apps">Go to Applications</a>{% endif %}
-    {% if st.state in ('submitted', 'error') %}<form method="post" action="/apply/{{ job.id }}/start"><button>Start again</button></form>{% endif %}
+    {% if st.state in ('submitted', 'error', 'needs_link') %}<form method="post" action="/apply/{{ job.id }}/start"><button>Start again</button></form>{% endif %}
     <form method="post" action="/apply-control/stop"><button>{{ 'Close the browser' if st.state in ('submitted', 'error') else 'Stop' }}</button></form>
   </div>
 </div>
 
-{% if st.state not in ('preparing', 'error') %}
+{% if st.state not in ('preparing', 'error', 'needs_link') %}
 <div class="card">
   <h3 style="margin-top:0">Browser view <span class="small">· click in it to click on the page · {{ st.url[:90] if st.url }}</span></h3>
   <img id="view" src="/apply-view.jpg?ts=0" alt="(the page appears here)" width="1280" height="900">

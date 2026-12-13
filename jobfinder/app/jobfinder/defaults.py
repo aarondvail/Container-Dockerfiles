@@ -44,6 +44,9 @@ DEFAULT_SETTINGS = {
     "ai": {
         "writing": "",            # Ollama model for résumés, cover letters, answers ("" = OLLAMA_MODEL_WRITING / OLLAMA_MODEL)
         "sorting": "",            # Ollama model for sorting email ("" = OLLAMA_MODEL_SORTING / OLLAMA_MODEL)
+        "k8s": False,             # Run on Kubernetes: spread requests over the nodes below (off = OLLAMA_URL only)
+        "nodes": [],              # Ollama node addresses (or OLLAMA_NODES in JobFinder.env)
+        "fallback": True,         # with no node answering, use OLLAMA_URL
     },
     "telegram": {
         "enabled": False,

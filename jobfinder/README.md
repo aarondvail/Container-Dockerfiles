@@ -89,6 +89,21 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
 - It handles ordinary web forms well. Sites built from custom widgets (Workday, some iCIMS forms) often need you to
   click through parts in the browser view. One Auto apply runs at a time per account; it closes after 30 idle minutes.
 
+## Run on Kubernetes (several Ollama nodes)
+
+Settings → AI → Kubernetes. List your Ollama nodes (one per line, or `OLLAMA_NODES` in JobFinder.env) and tick
+**Run on Kubernetes**. Until it's ticked, everything uses `OLLAMA_URL` exactly as before.
+
+- Each request goes to the least busy node that answers and has the model; a node that stops answering is rested for
+  5 minutes and the request moves to another. With no node answering, it falls back to `OLLAMA_URL` (untick that to
+  stop instead).
+- Preparation (overnight and Prepare now) writes one job per working node at the same time, so 4 nodes ≈ 4× as many
+  jobs per night. Writing quality doesn't change: it's the same model.
+- Each node needs the writing model (e.g. `gemma3:12b`, about 8 GB, plan 12 GB+ with the 16k context) and the
+  sorting model pulled, and must be reachable from this server. Address nodes individually (a per-pod Service or
+  node IP), not one load-balanced Service, so each job lands on its own node. The node table on the Settings page
+  shows which nodes answer and have the model.
+
 ## Schedules
 
 Settings → Schedule has two schedules: **job sites** (Himalayas, LinkedIn, Indeed, Dice and posting checks) and

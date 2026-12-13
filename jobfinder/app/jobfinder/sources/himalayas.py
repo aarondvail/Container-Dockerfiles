@@ -98,16 +98,79 @@ _SOCIAL = re.compile(r"(^|\.)(twitter|x|facebook|instagram|youtube|tiktok|glassd
 SIGNUP = re.compile(r"himalayas\.app/(signup|login)", re.I)
 
 
-def employer_link(page, board_url: str) -> tuple[str | None, str]:
-    """(link, why) from a Himalayas job page in a signed-in browser. why is 'signed_out', 'none' or ''."""
+CHECK = re.compile(r"just a moment|verify you are (a )?human|challenges\.cloudflare\.com|cf-challenge|attention required",
+                   re.I)
+
+
+def _modal_url(board_url: str) -> str:
     sep = "&" if "?" in board_url else "?"
-    page.goto(board_url.split("#")[0] + f"{sep}showModal=true", wait_until="domcontentloaded", timeout=45000)
+    return board_url.split("#")[0] + f"{sep}showModal=true"
+
+
+# Himalayas sometimes shows a sales pop-up ("Are you ready to apply?") for its paid AI tools; its buttons aren't
+# the employer's link.
+_UPSELL_HOST = re.compile(r"stripe\.com|paddle\.com|lemonsqueezy|checkout|billing|chromewebstore|apps\.apple\.com|"
+                          r"play\.google\.com|calendly\.com|intercom", re.I)
+_UPSELL_TEXT = re.compile(r"upgrade|premium|\bpro\b|subscribe|free trial|try (it|now|free)|\bplan(s)?\b|"
+                          r"\bai\b|copilot|auto.?apply|get started|pricing|unlock", re.I)
+_EMPLOYER_TEXT = re.compile(r"company('s)? (site|website|career)|employer|apply (on|at|via)|external", re.I)
+
+
+def _pick(links: list[dict]) -> str | None:
+    links = [l for l in links if l["host"] and not _SOCIAL.search(l["host"]) and l["href"].startswith("http")
+             and not _UPSELL_HOST.search(l["href"])
+             and (not _UPSELL_TEXT.search(l["text"]) or _EMPLOYER_TEXT.search(l["text"]))]
+    pick = (next((l for l in links if _EMPLOYER_TEXT.search(l["text"])), None)
+            or next((l for l in links if l["dialog"] and re.search(r"apply", l["text"], re.I)), None)
+            or next((l for l in links if re.search(r"apply|company (site|website)|application", l["text"], re.I)), None)
+            or next((l for l in links if l["dialog"]), None))
+    return pick["href"] if pick else None
+
+
+def employer_link_http(board_url: str, cookies: list[dict]) -> tuple[str | None, str]:
+    """The same lookup as a plain web request with your saved Himalayas sign-in's cookies (no browser).
+    why is 'signed_out', 'blocked' (Himalayas answered with its human check: Job Finder stops there), 'none' or ''."""
+    from bs4 import BeautifulSoup
+
+    jar = {c["name"]: c["value"] for c in cookies or [] if "himalayas" in (c.get("domain") or "")}
+    try:
+        with http_client() as client:
+            r = client.get(_modal_url(board_url), cookies=jar, follow_redirects=True)
+    except Exception as e:
+        log.info("Himalayas link lookup failed: %s", e)
+        return None, "none"
+    if SIGNUP.search(str(r.url)):
+        return None, "signed_out"
+    if r.status_code in (403, 429, 503) or CHECK.search(r.text[:20000]):
+        return None, "blocked"
+    soup = BeautifulSoup(r.text, "html.parser")
+    links = []
+    for a in soup.select("a[href]"):
+        href = urllib.parse.urljoin(str(r.url), a["href"])
+        host = urllib.parse.urlsplit(href).hostname or ""
+        links.append({"href": href, "host": host, "text": a.get_text(" ", strip=True),
+                      "dialog": bool(a.find_parent(attrs={"role": "dialog"}) or a.find_parent("dialog")
+                                     or a.find_parent(class_=re.compile("modal", re.I)))})
+    link = _pick(links)
+    return (link, "") if link else (None, "none")
+
+
+def employer_link(page, board_url: str) -> tuple[str | None, str]:
+    """(link, why) from a Himalayas job page in a signed-in browser. why is 'signed_out', 'blocked', 'none' or ''."""
+    page.goto(_modal_url(board_url), wait_until="domcontentloaded", timeout=45000)
     page.wait_for_timeout(2500)
     if SIGNUP.search(page.url):
         return None, "signed_out"
-    links = [l for l in page.evaluate(_LINKS_JS) if l["host"] and not _SOCIAL.search(l["host"])
-             and l["href"].startswith("http")]
-    pick = (next((l for l in links if l["dialog"] and re.search(r"apply", l["text"], re.I)), None)
-            or next((l for l in links if re.search(r"apply|company (site|website)|application", l["text"], re.I)), None)
-            or next((l for l in links if l["dialog"]), None))
-    return (pick["href"], "") if pick else (None, "none")
+    try:
+        title = page.title() or ""
+        body = page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)")
+    except Exception:
+        title, body = "", ""
+    if CHECK.search(title) or CHECK.search(body) or any("challenges.cloudflare.com" in (f.url or "") for f in page.frames):
+        return None, "blocked"
+    link = _pick(page.evaluate(_LINKS_JS))
+    return (link, "") if link else (None, "none")
+
+
+def is_board_link(url: str) -> bool:
+    return "himalayas.app/" in (url or "")

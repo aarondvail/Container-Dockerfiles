@@ -11,11 +11,20 @@
   OLLAMA_GEN_TIMEOUT  seconds for writing a résumé, cover letter or answers (default 900)
   OLLAMA_NUM_CTX  context window in tokens (default 16384). Résumé prompts carry your whole profile plus the
                   posting; Ollama's own default (2048-4096) would silently cut them off.
+  OLLAMA_NODES    optional: Ollama nodes for "Run on Kubernetes" (comma separated), if you'd rather set them here
+                  than in Settings -> AI. Nothing uses them until that box is ticked.
+
+Run on Kubernetes (Settings -> AI): with the box ticked and node addresses listed, every request goes to the least busy
+node that answers and has the model, a node that stops answering is skipped for 5 minutes (the request moves to
+another), and preparation writes as many jobs at once as there are working nodes. Unticked, only OLLAMA_URL is used.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
+import threading
+import time
 
 import httpx
 
@@ -53,6 +62,107 @@ def account_models() -> dict:
 
 def model_for(task: str) -> str:
     return (account_models().get(task) or "").strip() or server_model(task)
+
+
+# ---- Run on Kubernetes: several Ollama nodes ------------------------------------------------------------------
+NODE_DOWN_SECONDS = 300
+_busy: dict[str, int] = {}          # node -> requests in flight
+_down: dict[str, float] = {}        # node -> monotonic time it may be tried again
+_tags: dict[str, tuple[float, set]] = {}   # node -> (when, models pulled), cached for a minute
+_nodes_lock = threading.Lock()
+
+
+def _clean(url: str) -> str:
+    url = (url or "").strip().rstrip("/")
+    if url and "://" not in url:
+        url = "http://" + url
+    if url and url.count(":") == 1:          # no port: Ollama's own
+        url += ":11434"
+    return url
+
+
+def cluster() -> dict:
+    """This account's Kubernetes switch and node list (Settings -> AI)."""
+    a = account_models()
+    nodes = [_clean(n) for n in (a.get("nodes") or []) if _clean(n)]
+    if not nodes:
+        nodes = [_clean(n) for n in re.split(r"[,\s]+", os.environ.get("OLLAMA_NODES") or "") if _clean(n)]
+    return {"on": bool(a.get("k8s")), "nodes": list(dict.fromkeys(nodes)), "fallback": a.get("fallback", True) is not False}
+
+
+def cluster_on() -> bool:
+    c = cluster()
+    return provider() == "ollama" and c["on"] and bool(c["nodes"])
+
+
+def _headers() -> dict:
+    key = os.environ.get("OLLAMA_API_KEY")
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def node_models(url: str, max_age: float = 60) -> set | None:
+    """Models pulled on a node (cached a minute); None when it doesn't answer."""
+    hit = _tags.get(url)
+    if hit and time.monotonic() - hit[0] < max_age:
+        return hit[1]
+    try:
+        r = httpx.get(f"{url}/api/tags", headers=_headers(), timeout=4)
+        r.raise_for_status()
+        names = {m.get("name") for m in r.json().get("models", []) if m.get("name")}
+    except Exception:
+        names = None
+    _tags[url] = (time.monotonic(), names)
+    return names
+
+
+def _has(names: set | None, model: str) -> bool:
+    return bool(names) and (model in names or f"{model}:latest" in names)
+
+
+def nodes_up(model: str | None = None) -> list[str]:
+    """Nodes that answer (and have the model, when given), skipping ones that failed in the last 5 minutes."""
+    now = time.monotonic()
+    out = []
+    for url in cluster()["nodes"]:
+        if _down.get(url, 0) > now:
+            continue
+        names = node_models(url)
+        if names is not None and (model is None or _has(names, model)):
+            out.append(url)
+    return out
+
+
+def capacity() -> int:
+    """How many documents can be written at once: one per working node on Kubernetes, else one."""
+    if not cluster_on():
+        return 1
+    return max(1, len(nodes_up(model_for("writing")))) if cluster()["fallback"] else len(nodes_up(model_for("writing")))
+
+
+def node_status() -> list[dict]:
+    """For Settings -> AI: each node, whether it answers, and whether it has the writing model."""
+    writing = model_for("writing")
+    out = []
+    for url in cluster()["nodes"]:
+        names = node_models(url, max_age=10)
+        out.append({"url": url, "up": names is not None, "has_model": _has(names, writing), "busy": _busy.get(url, 0),
+                    "resting": _down.get(url, 0) > time.monotonic()})
+    return out
+
+
+def _take_node(model: str, exclude: set) -> str | None:
+    with _nodes_lock:
+        up = [u for u in nodes_up(model) if u not in exclude]
+        if not up:
+            return None
+        url = min(up, key=lambda u: _busy.get(u, 0))
+        _busy[url] = _busy.get(url, 0) + 1
+        return url
+
+
+def _give_back(url: str) -> None:
+    with _nodes_lock:
+        _busy[url] = max(0, _busy.get(url, 0) - 1)
 
 
 def _ollama(task: str = "sorting") -> tuple[str, str, dict, float]:
@@ -148,8 +258,39 @@ def _stream_ollama(url: str, headers: dict, timeout: float, body: dict, progress
 
 def _complete(prompt: str, max_tokens: int, as_json: bool, long: bool, task: str | None = None, progress=None) -> str:
     p = provider()
+    if p == "ollama" and cluster_on():
+        return _complete_on_nodes(prompt, max_tokens, as_json, long, task, progress)
+    return _complete_one(prompt, max_tokens, as_json, long, task, progress)
+
+
+def _complete_on_nodes(prompt, max_tokens, as_json, long, task, progress) -> str:
+    """Kubernetes: the least busy working node; if it stops answering, the next one (then OLLAMA_URL, if allowed)."""
+    model = model_for(task or ("writing" if long else "sorting"))
+    tried: set = set()
+    while True:
+        node = _take_node(model, tried)
+        if node is None:
+            if cluster()["fallback"]:
+                return _complete_one(prompt, max_tokens, as_json, long, task, progress)
+            raise RuntimeError(f"No Kubernetes node with {model} is answering (Settings -> AI), and falling back to "
+                               "OLLAMA_URL is turned off.")
+        tried.add(node)
+        try:
+            return _complete_one(prompt, max_tokens, as_json, long, task, progress, url=node)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as e:
+            log.warning("Ollama node %s didn't answer (%s); resting it %d min", node, e.__class__.__name__,
+                        NODE_DOWN_SECONDS // 60)
+            _down[node] = time.monotonic() + NODE_DOWN_SECONDS
+        finally:
+            _give_back(node)
+
+
+def _complete_one(prompt: str, max_tokens: int, as_json: bool, long: bool, task: str | None = None, progress=None,
+                  url: str | None = None) -> str:
+    p = provider()
     if p == "ollama":
-        url, model, headers, timeout = _ollama(task or ("writing" if long else "sorting"))
+        main_url, model, headers, timeout = _ollama(task or ("writing" if long else "sorting"))
+        url = url or main_url
         if long:
             timeout = float(os.environ.get("OLLAMA_GEN_TIMEOUT") or 900)
         body = {"model": model, "stream": False,

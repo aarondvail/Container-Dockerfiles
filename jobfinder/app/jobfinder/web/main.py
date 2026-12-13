@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import os
 import urllib.parse
 import pathlib
@@ -219,6 +220,25 @@ def docs_status(ids: str = ""):
 
 
 # ---- Auto apply ---------------------------------------------------------------------------------------------
+@app.post("/jobs/{job_id}/apply-link")
+def job_apply_link(job_id: str, link: str = Form(""), then: str = Form("")):
+    """The employer's own application link for a job board posting (Himalayas): pasted from your own browser."""
+    job = db.query_one("SELECT id, url, board_url FROM jobs WHERE id=%s", (job_id,))
+    if not job:
+        raise HTTPException(404)
+    link = link.strip()
+    if not re.match(r"^https?://", link) or "himalayas.app/" in link:
+        msg = "That isn't the employer's link: paste the address the Apply button on Himalayas takes you to."
+        target = f"/apply/{urllib.parse.quote(job_id)}" if then == "apply" else f"/jobs/{urllib.parse.quote(job_id)}"
+        return RedirectResponse(f"{target}?msg={urllib.parse.quote(msg)}", status_code=303)
+    db.execute("UPDATE jobs SET board_url=COALESCE(board_url, url), url=%s, link_checked_at=now() WHERE id=%s",
+               (link, job_id))
+    if then == "apply":
+        apply.manager.start(job_id)                     # straight on with Auto apply, now at the employer's site
+        return RedirectResponse(f"/apply/{urllib.parse.quote(job_id)}", status_code=303)
+    return _job_done(job_id, "Saved the employer's application link.", "top")
+
+
 @app.get("/profile/answers", response_class=HTMLResponse)
 def learned_page(request: Request, msg: str = ""):
     return render(request, "learned.html", rows=apply.learned_rows(), msg=msg)
@@ -673,6 +693,7 @@ def settings(request: Request, saved: str = ""):
                   claude_key=bool(os.environ.get("ANTHROPIC_API_KEY")), vault_ok=vault.available(),
                   ai=ai.describe(), ai_tasks=ai.TASKS, ai_pulled=ai.pulled_models(), ai_mine=ai.account_models(),
                   ai_server={t: ai.server_model(t) for t in ai.TASKS},
+                  k8s=ai.cluster(), k8s_nodes=ai.node_status() if ai.cluster()["nodes"] else [], k8s_capacity=ai.capacity(),
                   indeed={"week": db.query_one("SELECT count(*) n FROM jobs WHERE source='Indeed' AND alert_name IS NOT NULL "
                                                "AND found_at > now() - interval '7 days'")["n"]})
 
@@ -770,6 +791,16 @@ def save_login(site: str, enabled: str = Form(""), mode: str = Form("session")):
 def save_ai(writing: str = Form(""), sorting: str = Form("")):
     db.update_setting("ai", writing=writing.strip(), sorting=sorting.strip())
     return done("ai")
+
+
+@app.post("/settings/ai/cluster")
+def save_ai_cluster(k8s: str = Form(""), nodes: str = Form(""), fallback: str = Form("")):
+    """Run on Kubernetes: the switch, the node list and the fallback to OLLAMA_URL."""
+    import re as _re
+
+    clean = [ai._clean(n) for n in _re.split(r"[\s,]+", nodes) if ai._clean(n)]
+    db.update_setting("ai", k8s=k8s == "1", nodes=list(dict.fromkeys(clean)), fallback=fallback == "1")
+    return done("k8s")
 
 
 @app.post("/settings/ai/test")

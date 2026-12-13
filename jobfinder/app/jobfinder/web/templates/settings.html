@@ -172,6 +172,35 @@
       <button>Test {{ ai.models[t] }}</button></form>{% endfor %}
     <span class="small">Sends a tiny prompt. The first call can take a minute while a model loads.</span>
   </div>
+
+  <h3 id="k8s" style="margin-top:18px">Kubernetes</h3>
+  <p class="small">Spread the writing over several Ollama nodes, for example one per Kubernetes node. Each node needs
+    <b>{{ ai.models.writing }}</b> pulled (and <b>{{ ai.models.sorting }}</b> for email) and must be reachable from this server.
+    Requests go to the least busy node; a node that stops answering is skipped for 5 minutes and its work moves to
+    another; preparation writes one job per working node at the same time. <b>Until the box is ticked, everything keeps
+    using <code>{{ ai.detail }}</code></b>, so you can add nodes now and switch over when they're ready.</p>
+  <form method="post" action="/settings/ai/cluster">
+    <label class="inline"><input type="checkbox" name="k8s" value="1" {{ 'checked' if k8s.on }}> <b>Run on Kubernetes</b></label>
+    <label style="display:block;margin-top:8px">Ollama nodes <span class="small">(one per line, e.g. <code>http://10.0.0.21:11434</code> or a
+      per-pod Service name; the port defaults to 11434)</span>
+      <textarea name="nodes" rows="4" placeholder="http://ollama-0.ollama:11434&#10;http://ollama-1.ollama:11434">{{ k8s.nodes|join('\n') }}</textarea></label>
+    <label class="inline"><input type="checkbox" name="fallback" value="1" {{ 'checked' if k8s.fallback }}>
+      If no node is answering, use <code>{{ ai.detail }}</code> instead</label>
+    <div class="row" style="margin-top:8px"><button class="primary">Save Kubernetes settings</button>
+      <span class="small">{% if k8s.on and k8s.nodes %}In use: writing up to <b>{{ k8s_capacity }}</b> job{{ 's' if k8s_capacity != 1 }} at a time.
+        {% elif k8s.nodes %}Off: {{ k8s.nodes|length }} node{{ 's' if k8s.nodes|length != 1 }} listed, not used yet.{% else %}Off.{% endif %}</span></div>
+  </form>
+  {% if k8s.nodes %}
+  <table style="margin-top:8px">
+    <tr><th>Node</th><th>Answers</th><th>Has {{ ai.models.writing }}</th><th>Working on</th></tr>
+    {% for n in k8s_nodes %}
+    <tr><td class="small"><code>{{ n.url }}</code></td>
+      <td><span class="pill {{ 'ok' if n.up and not n.resting else 'bad' }}">{{ 'resting (failed recently)' if n.resting else ('yes' if n.up else 'no') }}</span></td>
+      <td>{% if n.up %}<span class="pill {{ 'ok' if n.has_model else 'warn' }}">{{ 'yes' if n.has_model else 'no: ollama pull ' ~ ai.models.writing }}</span>{% endif %}</td>
+      <td class="small">{{ n.busy }} request{{ 's' if n.busy != 1 }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
   {% else %}
   <p>{{ ai.label }}{% if ai.detail %} ({{ ai.detail }}){% endif %}.</p>
   {% if ai.ready %}<form method="post" action="/settings/ai/test"><button>Test the AI</button></form>{% endif %}

@@ -16,7 +16,6 @@ log = logging.getLogger("jobfinder")
 
 _tried: dict[str, tuple[str, set]] = {}     # account schema -> (night, job ids tried that night)
 _now: dict[str, set] = {}                    # account schema -> job ids tried in a "Prepare now" run (present = running)
-_current: dict[str, str] = {}                # account schema -> job id being written by preparation
 
 
 def settings(p: dict | None = None) -> dict:
@@ -63,10 +62,17 @@ def candidates(s: dict, limit: int = 50) -> list[dict]:
                     f"WHERE {' AND '.join(where)} ORDER BY j.fit DESC, j.found_at DESC LIMIT %s", (*params, limit))
 
 
-def busy() -> bool:
-    """Any writing in progress for this account (yours or overnight)."""
+def running() -> list[str]:
+    """Job ids with writing in progress for this account (yours or preparation)."""
     schema = users.schema()
-    return any(k[0] == schema and t.get("state") == "running" for k, t in list(documents._tasks.items()))
+    return [k[1] for k, t in list(documents._tasks.items()) if k[0] == schema and t.get("state") == "running"]
+
+
+def busy() -> bool:
+    """No room for another job: one at a time normally, one per working node with Run on Kubernetes."""
+    from . import ai
+
+    return len(running()) >= ai.capacity()
 
 
 def start_now() -> None:
@@ -82,8 +88,17 @@ def running_now() -> bool:
     return users.schema() in _now
 
 
-def tick(when: dt.datetime | None = None) -> str | None:
-    """Starts the next job's documents when it's time. Returns the job id it started, if any."""
+def tick(when: dt.datetime | None = None) -> list[str]:
+    """Starts the next jobs' documents when it's time, as many as there's room for. Returns the job ids started."""
+    started = []
+    while True:
+        got = _tick_one(when)
+        if not got:
+            return started
+        started.append(got)
+
+
+def _tick_one(when: dt.datetime | None = None) -> str | None:
     s = settings()
     schema = users.schema()
     forced = schema in _now
@@ -104,7 +119,6 @@ def tick(when: dt.datetime | None = None) -> str | None:
         tried.add(job["id"])
         log.info("[%s] %s: writing documents for %s at %s (fit %s)", users.current.get()["username"],
                  "prepare now" if forced else "overnight", job["title"], job["company"], job["fit"])
-        _current[schema] = job["id"]
         documents.start(job["id"], "package")
         return job["id"]
     if forced:
@@ -134,12 +148,17 @@ def status() -> dict:
     total = db.query_one(f"SELECT count(*) n FROM jobs j WHERE {' AND '.join(where)}", params)["n"]
     avg = average_seconds()
     schema = users.schema()
-    cur_id = _current.get(schema)
-    t = documents.task(cur_id, "package") if cur_id else None
-    current = None
-    if t and t.get("state") == "running":
-        job = db.query_one("SELECT title, company FROM jobs WHERE id=%s", (cur_id,)) or {}
-        current = {"id": cur_id, "title": job.get("title", ""), "company": job.get("company", ""), "step": t.get("step", "")}
+    from . import ai
+
+    current = []
+    for jid in running():
+        t = documents.task(jid, "package")
+        if not t or t.get("state") != "running":
+            continue
+        job = db.query_one("SELECT title, company FROM jobs WHERE id=%s", (jid,)) or {}
+        current.append({"id": jid, "title": job.get("title", ""), "company": job.get("company", ""), "step": t.get("step", "")})
+    at_once = ai.capacity()
     return {"total": total, "waiting": waiting, "ready": max(0, total - waiting), "now": in_window(s),
             "enabled": s["enabled"], "minFit": s["minFit"], "start": s["start"], "end": s["end"],
-            "avg": avg, "eta": avg * waiting if avg else None, "running": running_now(), "current": current}
+            "avg": avg, "eta": (avg * waiting / max(1, at_once)) if avg else None, "running": running_now(),
+            "current": current, "at_once": at_once, "k8s": ai.cluster_on()}

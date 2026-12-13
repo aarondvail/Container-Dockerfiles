@@ -38,19 +38,19 @@ def test_overnight_preparation(fresh_db, monkeypatch):
     assert s == {"enabled": True, "minFit": 80, "start": "18:00", "end": "06:00"}
     assert prep.in_window(s, _at(23)) and prep.in_window(s, _at(3)) and not prep.in_window(s, _at(12))
     assert [j["id"] for j in prep.candidates(s)] == ["great", "good"]
-    assert prep.tick(_at(12)) is None                                    # daytime: nothing
-    assert prep.tick(_at(22)) == "great"
+    assert prep.tick(_at(12)) == []                                      # daytime: nothing
+    assert prep.tick(_at(22)) == ["great"]
     for _ in range(40):
         if not prep.busy():
             break
         time.sleep(0.25)
     assert documents.get_resume("great")["source"] == "base"
-    assert prep.tick(_at(22)) == "good"
+    assert prep.tick(_at(22)) == ["good"]
     for _ in range(40):
         if not prep.busy():
             break
         time.sleep(0.25)
-    assert prep.tick(_at(23)) is None                                    # nothing left over 80
+    assert prep.tick(_at(23)) == []                                      # nothing left over 80
     assert prep.status()["ready"] == 2
 
 
