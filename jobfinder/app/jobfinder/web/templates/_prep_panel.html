@@ -16,6 +16,6 @@
       <form method="post" action="/prep/start"><button class="primary" {{ '' if prep.waiting else 'disabled' }}
         title="The same as Overnight preparation, right now: one job at a time, best fit first">Prepare now</button></form>
     {% endif %}
-    <span class="small">{% if prep.k8s %}Kubernetes: {{ prep.at_once }} at a time · {% endif %}Overnight {{ 'on, ' ~ prep.start ~ '–' ~ prep.end if prep.enabled else 'off' }} · <a href="/profile#overnight">settings</a></span>
+    <span class="small">{% if prep.k8s %}{{ prep.at_once }} at a time · {% endif %}Overnight {{ 'on, ' ~ prep.start ~ '–' ~ prep.end if prep.enabled else 'off' }} · <a href="/profile#overnight">settings</a></span>
   </div>
 </div>

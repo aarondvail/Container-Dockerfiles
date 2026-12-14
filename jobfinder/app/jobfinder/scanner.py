@@ -134,7 +134,7 @@ class Scan:
     def run_browser_site(self, b: Browsers, site: str, saved: list[dict]):
         mod = indeed if site == "indeed" else dice
         urls = []
-        # Phrase searches run signed in too when you've signed in to the site (Settings -> Site sign-ins):
+        # Phrase searches run signed in too when you've signed in to the site (Profile -> Site sign-ins):
         # signed-out browsing is what triggers most of Indeed's "human check" pages.
         use_site_login = bool(logins.login_rows().get(site, {}).get("enabled"))
         if self.crit["sources"].get(site):
@@ -169,7 +169,7 @@ class Scan:
             except SiteBlocked as e:
                 blocked[mode] = True
                 hint = ("" if login else f" Signed-out searches get these checks often; sign in to {site.title()} under "
-                        f"Settings → Site sign-ins (importing your browser's cookies works) so searches run as you.")
+                        f"Profile → Site sign-ins (importing your browser's cookies works) so searches run as you.")
                 self.problem(f"{site.title()} ({'signed in' if login else 'signed out'}) was skipped for the rest of this run: "
                              f"{re.sub(r'https?://', '', str(e))}.{hint}")
             except LoginInProgress:
@@ -304,7 +304,7 @@ class Scan:
                     break
                 if why == "signed_out":
                     self.problem("Himalayas jobs keep their Himalayas link: your Himalayas sign-in has ended. Sign in again "
-                                 "under Settings → Site sign-ins (importing your browser's cookies works).")
+                                 "under Profile → Site sign-ins (importing your browser's cookies works).")
                     break
                 if link:
                     db.execute("UPDATE jobs SET board_url=url, url=%s, link_checked_at=now() WHERE id=%s", (link, r["id"]))

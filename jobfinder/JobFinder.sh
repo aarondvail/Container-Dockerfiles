@@ -13,6 +13,8 @@
 #   ./JobFinder.sh passwd <name>   set an account's password
 #   ./JobFinder.sh unlock [name]   clear the 15-minute lockout after too many failed logins
 #   ./JobFinder.sh import <file> [user]   import the export from the Claude-hosted Job Finder page
+#   ./JobFinder.sh migrate [--dry-run]    move every account's files into data/accounts/<username>
+#                                  (stops Job Finder while it moves them; a full redeploy also does this on its own)
 #   [user] defaults to ADMIN_USER; every account has its own jobs, sign-ins, Gmail, Telegram and API keys.
 #   ./JobFinder.sh logs            follow the logs
 #   ./JobFinder.sh dbcheck         test the Postgres connection step by step (DNS, TCP, login, schema)
@@ -86,6 +88,7 @@ else
     PgHost="${PgHost:-$PgContainer}"
     NetArgs="--network $PgNetwork -p $WebBind:$PORT"
 fi
+DbNet="--network $PgNetwork"                   # one-off commands only need the database, never the web port
 export DATABASE_URL="postgresql://$PgUser@$PgHost:$PgPort/${PgDb:-jobfinder}"
 export PGPASSWORD="$JOBFINDER_DB_PASSWORD"
 
@@ -169,13 +172,25 @@ SQL
         exec docker exec -i $ContainerName jobfinder import - ${3:+--user "$3"} < "$2" ;;
     logs)
         exec docker logs -f $ContainerName ;;
+    migrate)
+        # Moves each account's files (browser sign-ins, Gmail, documents) into data/accounts/<username>.
+        # Job Finder is stopped while files move, so no open browser profile is in the way; run ./JobFinder.sh after.
+        check_pg || exit 1
+        if [ "${2:-}" != "--dry-run" ] && docker ps -q -f name="^${ContainerName}$" | grep -q .; then
+            echo "Stopping $ContainerName while files move..."
+            docker container stop $ContainerName >/dev/null
+        fi
+        docker run --rm --user $PUID:$PGID $DbNet -v $ContDataHome/data:/data -e DATABASE_URL -e PGPASSWORD \
+            $ImageName migrate-data ${2:+"$2"} || exit 1
+        [ "${2:-}" = "--dry-run" ] || echo "Done. Start Job Finder again with: $0"
+        exit 0 ;;
     dbcheck)
         # Tests the connection from a throwaway container on PgNetwork, so it works even when JobFinder won't start.
         check_pg || exit 1
         exec docker run --rm --network $PgNetwork -e DATABASE_URL -e PGPASSWORD $ImageName dbcheck ;;   # host mode: --network host
     "") ;;
     *)
-        echo "Unknown option $1 (createdb | dbcheck | signin <site> [user] | gmail [user] | scan [user] | users | adduser <name> | passwd <name> | unlock [name] | import <file> [user] | logs)" >&2; exit 2 ;;
+        echo "Unknown option $1 (createdb | dbcheck | signin <site> [user] | gmail [user] | scan [user] | users | adduser <name> | passwd <name> | unlock [name] | import <file> [user] | migrate [--dry-run] | logs)" >&2; exit 2 ;;
 esac
 
 mkdir -p $ContDataHome/data
@@ -187,8 +202,12 @@ docker container stop $ContainerName
 docker container rm $ContainerName
 docker image pull $ImageName
 
+# Move any account files still in the old layout into data/accounts/<username> (nothing to do after the first time)
+docker run --rm --user $PUID:$PGID $DbNet -v $ContDataHome/data:/data -e DATABASE_URL -e PGPASSWORD $ImageName migrate-data \
+    || echo "Note: moving account files into data/accounts didn't finish; run $0 migrate --dry-run to see why." >&2
+
 # --- jobfinder: web UI + API ($PORT), scheduler, Telegram bot; Chromium needs --shm-size ---
-ContainerMounts="--user $PUID:$PGID $NetArgs --shm-size=1g -e PORT -v $ContDataHome/data:/data -e DATABASE_URL -e PGPASSWORD -e JOBFINDER_API_KEY -e ADMIN_USER -e ADMIN_PASSWORD -e WEB_USER -e WEB_PASSWORD -e COOKIE_SECURE -e SESSION_DAYS -e ALLOW_SIGNUP -e SIGNUPS_PER_HOUR -e TIMEZONE -e GMAIL_UNITS_PER_MINUTE -e GMAIL_UNITS_PER_SECOND -e GEOCODER -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e HIMALAYAS_EMAIL -e HIMALAYAS_PASSWORD -e JOBFINDER_SECRET_KEY -e AI_PROVIDER -e OLLAMA_URL -e OLLAMA_MODEL -e OLLAMA_MODEL_WRITING -e OLLAMA_MODEL_SORTING -e OLLAMA_API_KEY -e OLLAMA_TIMEOUT -e OLLAMA_GEN_TIMEOUT -e OLLAMA_NUM_CTX -e OLLAMA_NODES -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
+ContainerMounts="--user $PUID:$PGID $NetArgs --shm-size=1g -e PORT -v $ContDataHome/data:/data -e DATABASE_URL -e PGPASSWORD -e JOBFINDER_API_KEY -e ADMIN_USER -e ADMIN_PASSWORD -e WEB_USER -e WEB_PASSWORD -e COOKIE_SECURE -e SESSION_DAYS -e ALLOW_SIGNUP -e SIGNUPS_PER_HOUR -e TIMEZONE -e GMAIL_UNITS_PER_MINUTE -e GMAIL_UNITS_PER_SECOND -e GEOCODER -e TELEGRAM_BOT_TOKEN -e LINKEDIN_EMAIL -e LINKEDIN_PASSWORD -e INDEED_EMAIL -e INDEED_PASSWORD -e DICE_EMAIL -e DICE_PASSWORD -e HIMALAYAS_EMAIL -e HIMALAYAS_PASSWORD -e JOBFINDER_SECRET_KEY -e AI_PROVIDER -e OLLAMA_URL -e OLLAMA_MODEL -e OLLAMA_MODEL_WRITING -e OLLAMA_MODEL_SORTING -e OLLAMA_API_KEY -e OLLAMA_TIMEOUT -e OLLAMA_GEN_TIMEOUT -e OLLAMA_NUM_CTX -e OLLAMA_NODES -e PUBLIC_URL -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL"
 echo docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 docker run -d --name=$ContainerName --restart unless-stopped $DefaultMounts $ContainerMounts $ImageName
 

@@ -3,7 +3,7 @@
 <div class="card">
   <h2>Sign in to {{ site|capitalize }}</h2>
   <p class="small">Saved status: <span class="pill {{ 'ok' if st.saved_status == 'signed in' else ('bad' if st.saved_status in ['blocked','needs sign-in'] else '') }}">{{ st.saved_status }}</span>
-    {{ st.detail or '' }} · <a href="/settings#logins">back to Settings</a></p>
+    {{ st.detail or '' }} · <a href="/profile#logins">back to your Profile</a></p>
   {% if msg %}<div class="notice {{ '' if msg.startswith('signed in') else 'bad' }}">{{ msg }}</div>{% endif %}
 
   {% if st.in_progress %}

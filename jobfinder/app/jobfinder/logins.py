@@ -449,7 +449,7 @@ class LoginManager:
         env_email, env_pw = credentials(site)
         email, password = email or env_email, password or env_pw
         if not email:
-            raise ValueError("Send an email address, or save one for this site under Settings -> Site sign-ins.")
+            raise ValueError("Send an email address, or save one for this site under Profile -> Site sign-ins.")
         return self.call(self._start, site, email, password)
 
     def code(self, site: str, code: str) -> dict:

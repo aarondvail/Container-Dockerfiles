@@ -12,7 +12,7 @@
     {% if job.max_salary %} · ${{ '{:,.0f}'.format(job.min_salary or job.max_salary) }}–{{ '{:,.0f}'.format(job.max_salary) }}{% if job.salary_period == 'hourly' %}/hr{% endif %}{% endif %}
     · {{ job.source }} · status <b>{{ job.status }}</b>{% if job.paused %} · paused{% endif %}</div>
   <p class="row"><a class="btn" href="{{ job.url }}" target="_blank" rel="noopener">Open posting</a>
-    <a class="btn" href="/apply/{{ job.id }}" target="_blank" rel="noopener">Auto apply</a>
+    <a class="btn auto-apply" href="/apply/{{ job.id }}" data-go="{{ '/go/' ~ job.id if job.source == 'Himalayas' else '' }}" target="_blank" rel="noopener">Auto apply</a>
     <form method="post" action="/jobs/{{ job.id }}/status" class="row">
       <button name="status" value="saved">Save</button><button name="status" value="applied">Applied</button>
       <button name="status" value="hidden">Hide</button><button name="status" value="new">Back to new</button>

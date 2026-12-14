@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
-{% if msg %}<div class="notice {{ '' if msg in ('Saved.',) or msg.startswith('Fill in the new') else 'bad' }}">{{ msg }}</div>{% endif %}
+{% if msg %}<div class="notice {{ 'bad' if msg.startswith(('Not saved', 'Login not saved')) else '' }}">{{ msg }}</div>{% endif %}
 <form method="post" action="/profile">
 <div class="card">
   <div class="row" style="justify-content:space-between">
@@ -36,6 +36,35 @@
   <p class="small">{% if floor %}Showing jobs whose top of range is at least <b>${{ '{:,.0f}'.format(floor) }}</b> a year
     (≈ ${{ '{:,.2f}'.format(floor / 2080) }}/hr).{% else %}No base salary set, so no jobs are hidden for pay.{% endif %}</p>
 </div>
+
+<div class="card" id="extension">
+  <h2>Chrome extension</h2>
+  <p class="small">Auto apply for <b>Himalayas</b> jobs runs in your own Chrome: the extension reads the employer's application
+    link off the Himalayas page and fills in the application there, using your Profile, learned answers and documents.
+    Any “I'm human” check is yours to tick, like always, and you press Submit. Other sites still use Auto apply on the server.</p>
+  <p class="small" id="ext-state">This browser: <b>checking…</b></p>
+  <p><a class="btn primary" href="/extension/jobfinder-chrome.zip" style="background:var(--accent);color:#fff;border-color:var(--accent)">Download for Chrome</a>
+    <span class="small">Set up for this server, with its own API key (listed under <a href="/account">Account</a>; revoke it there).</span></p>
+  <details><summary><b>Install it (once, about a minute)</b></summary>
+    <ol class="small" style="line-height:1.7">
+      <li>Download the zip above and <b>unzip it</b>. Keep the <code>jobfinder-chrome</code> folder somewhere it can stay
+        (Chrome runs it from there).</li>
+      <li>In Chrome, open <code>chrome://extensions</code> (type it in the address bar).</li>
+      <li>Turn on <b>Developer mode</b> (top right).</li>
+      <li>Click <b>Load unpacked</b> and pick the <code>jobfinder-chrome</code> folder.</li>
+      <li>Optional: click the puzzle-piece icon in Chrome's toolbar and pin <b>Job Finder</b>. Its button shows whether it can reach this server.</li>
+      <li>Come back here and reload: this card should say it's installed.</li>
+    </ol>
+    <p class="small">Chrome only installs extensions straight from a web page through the Chrome Web Store, so this one is
+      loaded by hand. To update it later, download again, replace the folder's contents, and click the ⟳ on its card in
+      <code>chrome://extensions</code>. Using it: click <b>Auto apply</b> on a Himalayas job in Job Finder.</p>
+  </details>
+</div>
+<script>
+  setTimeout(() => { const el = document.getElementById("ext-state");
+    if (el) el.innerHTML = document.documentElement.dataset.jfExtension === "1"
+      ? 'This browser: <b style="color:#106b34">installed ✓</b>' : 'This browser: <b>not installed</b>'; }, 800);
+</script>
 
 <div class="card">
   <p style="margin:0"><b><a href="/profile/answers">Learned answers</a></b> <span class="small">· the questions Auto apply
@@ -200,6 +229,45 @@
   <p><button class="primary">Save profile</button></p>
 </div>
 </form>
+
+<div class="card" id="logins">
+  <h2>Site sign-ins</h2>
+  <p class="small">Signing in lets saved searches run as you. Open a site below to sign in: enter your email and password,
+    and if the site emails or texts a code, enter that too. If a site shows a CAPTCHA, import cookies from your own browser on the same page.
+    The same steps are available over the API (<code>/api/logins/&lt;site&gt;/start</code>, <code>/code</code>, <code>/cookies</code>) and in Telegram (<code>/signin linkedin</code>, <code>/code linkedin 123456</code>).
+    You can save your email and password per site (encrypted with the server's <code>JOBFINDER_SECRET_KEY</code>; only you
+    can use them, and they're never shown again). With a saved password, "Also sign in again with my password" signs back in
+    when a session ends; if the site then wants a code or a check, the scan stops and Telegram asks you.
+    Automated use of a signed-in account can go against a site's terms and may get the account limited.</p>
+  <table>
+    <tr><th>Site</th><th>Status</th><th>Use sign-in</th><th>Mode</th><th></th></tr>
+    {% for l in logins if l.site != 'indeed' %}
+    <tr><form method="post" action="/settings/logins/{{ l.site }}">
+      <td><b>{{ l.site|capitalize }}</b><br><a href="/logins/{{ l.site }}">Sign in…</a></td>
+      <td><span class="pill {{ 'ok' if l.status == 'signed in' else ('bad' if l.status in ['blocked','needs sign-in'] else '') }}">{{ l.status }}</span>
+        <div class="small">{{ l.status_detail }}{% if l.last_ok_at %}<br>last worked {{ l.last_ok_at|when('%b %d %H:%M') }}{% endif %}</div></td>
+      <td><input type="checkbox" name="enabled" value="1" {{ 'checked' if l.enabled }}></td>
+      <td><select name="mode">
+        <option value="session" {{ 'selected' if l.mode == 'session' }}>Session only (I sign in myself)</option>
+        <option value="password" {{ 'selected' if l.mode == 'password' }} {{ '' if l.has_password else 'disabled' }}>Also sign in again with my password{{ '' if l.has_password else ' (save a password below)' }}</option>
+      </select></td>
+      <td><button>Save</button></td>
+    </form></tr>
+    <tr><td></td><td colspan="4">
+      <form method="post" action="/settings/credentials/{{ l.site }}" class="row">
+        <span class="small">Saved login:</span>
+        {% if l.saved %}<span class="pill ok">{{ l.saved.email }}{{ ' + password' if l.saved.has_password else '' }}</span>{% endif %}
+        <input name="email" placeholder="Email" value="{{ l.saved.email if l.saved else '' }}" autocomplete="off" size="24">
+        <input name="password" type="password" placeholder="{{ 'Password (empty = keep saved)' if l.saved and l.saved.has_password else 'Password' }}"
+               autocomplete="new-password" size="22" {{ '' if vault_ok else 'disabled' }}>
+        <button name="action" value="save">Save login</button>
+        {% if l.saved %}<button name="action" value="forget" class="link">Forget</button>{% endif %}
+        {% if not vault_ok %}<span class="small">Passwords need JOBFINDER_SECRET_KEY in JobFinder.env.</span>{% endif %}
+      </form>
+    </td></tr>
+    {% endfor %}
+  </table>
+</div>
 
 <div class="card">
   <details><summary><b>Edit the whole profile as JSON</b> <span class="small">(for pasting or bulk edits)</span></summary>

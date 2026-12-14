@@ -144,6 +144,34 @@ def get_setting(key: str):
     return _merge(default, row["value"]) if default is not None else row["value"]
 
 
+def get_server_setting(key: str) -> dict:
+    """A setting for the whole server (admins change it), e.g. "ai". Before these existed, the AI choices were the
+    original account's own, so those are carried over the first time."""
+    row = global_one("SELECT value FROM auth.server_settings WHERE key=%s", (key,))
+    if row is not None:
+        return row["value"] or {}
+    legacy = {}
+    try:
+        with connect("public") as c:
+            r = c.execute("SELECT value FROM settings WHERE key=%s", (key,)).fetchone()
+            legacy = (r or {}).get("value") or {}
+    except Exception:
+        pass
+    set_server_setting(key, legacy)
+    return legacy
+
+
+def set_server_setting(key: str, value: dict) -> None:
+    global_exec("INSERT INTO auth.server_settings (key, value, updated_at) VALUES (%s, %s, now()) "
+                "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", (key, Jsonb(value)))
+
+
+def update_server_setting(key: str, **changes) -> dict:
+    value = {**get_server_setting(key), **changes}
+    set_server_setting(key, value)
+    return value
+
+
 def set_setting(key: str, value) -> None:
     execute(
         "INSERT INTO settings (key, value, updated_at) VALUES (%s, %s, now()) "

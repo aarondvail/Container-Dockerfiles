@@ -89,6 +89,20 @@ job board sign-ins, Gmail, Telegram settings, schedule and API keys (its own Pos
 - It handles ordinary web forms well. Sites built from custom widgets (Workday, some iCIMS forms) often need you to
   click through parts in the browser view. One Auto apply runs at a time per account; it closes after 30 idle minutes.
 
+## Chrome extension (Auto apply for Himalayas jobs, in your own browser)
+
+Profile → **Chrome extension** → **Download for Chrome**: a zip set up for this server with its own API key (listed
+under Account; revoke it there). Unzip it, open `chrome://extensions`, turn on Developer mode, click **Load unpacked**
+and pick the `jobfinder-chrome` folder. Chrome only installs from a web page through the Web Store, hence the steps.
+
+With it installed, **Auto apply** on a Himalayas job opens in your browser: the extension reads the employer's
+application link off the Himalayas page (ignoring Himalayas' sales pop-up), saves it to the job, goes to the employer's
+site and fills in the application from your Profile, learned answers and documents. Anything it can't answer is
+outlined in red and asked in a small panel (your answer is saved to Learned answers). Any "I'm human" check is yours to
+tick, like always; it waits. It never presses Next or Submit: you do. When the site confirms, the job is marked Applied.
+If Job Finder sits behind a proxy, it takes its address from the proxy's X-Forwarded-Host/Proto headers, or set
+`PUBLIC_URL` in JobFinder.env.
+
 ## Run on Kubernetes (several Ollama nodes)
 
 Settings → AI → Kubernetes. List your Ollama nodes (one per line, or `OLLAMA_NODES` in JobFinder.env) and tick
@@ -138,11 +152,29 @@ use `TIMEZONE` from JobFinder.env. Times are still stored in UTC, so changing it
 An account can still give its scan schedule a different zone under **Settings → Schedule**; leave that box empty to
 follow `TIMEZONE`. Change `TIMEZONE`, then run `./JobFinder.sh` to redeploy.
 
+## Where each account's files live
+
+Everything an account keeps as files is in `data/accounts/<username>/` on the docker host (`/opt/port/JobFinder/data`):
+`browser/` (saved site sign-ins), `gmail_credentials.json` and `gmail_token.json`, `documents/` (copies of résumés and
+cover letters) and `apply/`. Jobs, settings and everything else are in each account's own PostgreSQL schema.
+
+Before this layout, the first account used the top of the data folder and others `data/users/u_<number>/`. To move
+them: `./JobFinder.sh migrate --dry-run` shows what would move, `./JobFinder.sh migrate` moves it (it stops Job Finder
+while files move, never overwrites anything, and is safe to run again), then `./JobFinder.sh` starts it again. A full
+redeploy (`./JobFinder.sh`) also runs the move on its own. Until an account has been moved, it keeps using its old
+folder, so nothing breaks in between.
+
+## Server settings (admins only)
+
+The AI models, the Ollama address and the Kubernetes nodes are set once for the whole server under Settings → AI and
+only admins see them; so are the scan limits (how many job pages a scan opens). Everything else on Settings is each
+account's own.
+
 ## AI, saved passwords and importing
 
 - **AI (Ollama):** set `OLLAMA_URL` and `OLLAMA_MODEL` in JobFinder.env, redeploy, then Settings -> Gmail ->
   "Sort replies with AI" and **Test the AI**. Without it, replies are sorted by keyword rules.
-- **Saved job-site logins:** Settings -> Site sign-ins -> "Saved login" (LinkedIn, Indeed, Dice, Himalayas). Passwords
+- **Saved job-site logins:** Profile -> Site sign-ins -> "Saved login" (LinkedIn, Indeed, Dice, Himalayas). Passwords
   are encrypted with `JOBFINDER_SECRET_KEY` (the script adds one to JobFinder.env on first run; keep it) and are only
   used for that account's automatic re-sign-in. Choose "Also sign in again with my password" to use them.
 - **Profile, tailored résumés, cover letters, application answers:** fill in **Profile** (your base résumé and
@@ -161,7 +193,7 @@ In Settings:
 
 1. **What to search for:** phrases, sources (Dice included), exclusions.
 2. **Saved searches:** paste search addresses from LinkedIn, Indeed or Dice.
-3. **Site sign-ins → Sign in…:** enter your email and password, then the code the site emails or texts you.
+3. **Profile → Site sign-ins → Sign in…:** enter your email and password, then the code the site emails or texts you.
 4. **Telegram:** bot token, chat IDs, which events to send, digest, quiet hours, bot commands, and a test button.
 5. **Gmail → Connect Gmail…:** paste your OAuth client JSON, open the Google link, then paste back the address you land on.
 
@@ -194,7 +226,7 @@ Everything is in the `<style>` block near the top of `app/jobfinder/web/template
 `signup.html` (Create an account) has the same two lines; change both so the pages match.
 
 ```css
-.logo { width:min(320px, 75vw); ... margin:0 auto -39px; ... }
+.logo { width:min(320px, 75vw); ... margin:0 auto -28px; ... }
 .card { ... padding:17px 26px 26px; ... }
 ```
 
@@ -204,13 +236,13 @@ above "Welcome back" (about 27px) as the Log in button sits above the box's bott
 | To change | Edit | Effect |
 |---|---|---|
 | Where the box's top edge sits | `17px`, the first number in `.card { padding:... }` | Bigger raises the box's top edge (the logo sits deeper in the box). |
-| Gap between the logo and "Welcome back" | `-39px` in `.logo { margin:... }` | Less negative (e.g. `-30px`) opens a gap; more negative makes the logo overlap the text. |
+| Gap between the logo and "Welcome back" | `-28px` in `.logo { margin:... }` | Less negative (e.g. `-30px`) opens a gap; more negative makes the logo overlap the text. |
 | Space under the Log in button | `26px`, the last number in `.card { padding:... }` | Bottom gap of the box. |
 | Logo size | `320px` in `.logo { width:... }` | Bigger or smaller logo. The `75vw` caps it on phones. |
 
 The two numbers work together: the logo-to-text gap depends on both. To move only the box's top edge and keep the
 logo touching the text, change both by the same amount in opposite directions. For example, `padding:30px ...` with
-`margin:0 auto -52px` makes the box start 13px higher, with the logo still touching.
+`margin:0 auto -41px` makes the box start 13px higher, with the logo still touching.
 
 ### Menu bar logo
 

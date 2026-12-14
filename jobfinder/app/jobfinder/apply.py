@@ -313,7 +313,7 @@ def _host(url: str) -> str:
 
 
 def _site_of(url: str) -> str | None:
-    """The job site whose saved sign-in Auto apply uses for this link (Settings -> Site sign-ins)."""
+    """The job site whose saved sign-in Auto apply uses for this link (Profile -> Site sign-ins)."""
     for site, host in (("linkedin", "linkedin.com"), ("indeed", "indeed.com"), ("dice", "dice.com"),
                        ("himalayas", "himalayas.app")):
         if host in (url or ""):
@@ -561,7 +561,7 @@ class ApplyManager:
                                  "link at the top; your résumé is on the job's page), or press Continue if the check clears.")
             if "himalayas.app/signup" in page.url or "himalayas.app/login" in page.url:
                 return self._set("needs_you", "Himalayas wants you signed in before it shows where to apply. Sign in under "
-                                 "Settings → Site sign-ins → Himalayas (importing your browser's cookies works), then start again.")
+                                 "Profile → Site sign-ins → Himalayas (importing your browser's cookies works), then start again.")
             fields = [f for f in self._scan(page) if not SKIP_LABEL.search(f["label"] or "")]
             buttons = self._buttons(page)
 

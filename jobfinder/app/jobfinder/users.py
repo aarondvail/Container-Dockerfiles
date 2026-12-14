@@ -43,10 +43,75 @@ def schema() -> str:
     return u["schema_name"] if u else "public"
 
 
+# Each account's files: DATA/accounts/<username>/ (browser profiles, Gmail key and token, documents, apply files).
+# Before that layout, the original account used the top of DATA and others DATA/users/u_<id>; an account whose files
+# haven't been moved yet (JobFinder.sh migrate) keeps using its old folder, so nothing breaks in between.
+ACCOUNT_ITEMS = ("browser", "documents", "apply", "gmail_credentials.json", "gmail_token.json")
+_names: dict[str, str] = {}      # schema -> username
+
+
+def _username_for(schema_name: str) -> str | None:
+    if schema_name not in _names:
+        row = _db().global_one("SELECT username FROM auth.users WHERE schema_name=%s", (schema_name,))
+        if not row:
+            return None
+        _names[schema_name] = row["username"]
+    return _names[schema_name]
+
+
+def folder_name(username: str) -> str:
+    return re.sub(r"[^a-z0-9._@-]+", "_", (username or "").strip().lower()) or "_"
+
+
+def legacy_dir(schema_name: str) -> pathlib.Path:
+    return DATA if schema_name == "public" else DATA / "users" / schema_name
+
+
+def _has_legacy(schema_name: str) -> bool:
+    old = legacy_dir(schema_name)
+    return any((old / i).exists() for i in ACCOUNT_ITEMS) if schema_name == "public" else old.is_dir()
+
+
 def data_dir() -> pathlib.Path:
-    """Per-user folder for browser profiles and the Gmail token. The `public` user keeps the old paths."""
+    """This account's folder: DATA/accounts/<username> (or its old folder until it has been moved)."""
     s = schema()
-    return DATA if s == "public" else DATA / "users" / s
+    if current.get() is None:
+        return DATA                                  # the single-user setup from before accounts
+    name = _username_for(s)
+    if not name:
+        return legacy_dir(s)
+    new = DATA / "accounts" / folder_name(name)
+    if new.exists() or not _has_legacy(s):
+        return new
+    return legacy_dir(s)
+
+
+def migrate_data(dry_run: bool = False) -> list[str]:
+    """Moves every account's files into DATA/accounts/<username>. Safe to run again; never overwrites."""
+    done = []
+    for u in _db().global_query("SELECT username, schema_name FROM auth.users ORDER BY id"):
+        old, new = legacy_dir(u["schema_name"]), DATA / "accounts" / folder_name(u["username"])
+        items = ACCOUNT_ITEMS if u["schema_name"] == "public" else (
+            sorted(p.name for p in old.iterdir()) if old.is_dir() else [])
+        for item in items:
+            src, dst = old / item, new / item
+            if not src.exists():
+                continue
+            if dst.exists():
+                done.append(f"skipped {src} (already in {new})")
+                continue
+            done.append(f"{'would move' if dry_run else 'moved'} {src} -> {dst}")
+            if not dry_run:
+                new.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+        if not dry_run and u["schema_name"] != "public" and old.is_dir() and not any(old.iterdir()):
+            old.rmdir()
+        if not dry_run:
+            new.mkdir(parents=True, exist_ok=True)
+    users_dir = DATA / "users"
+    if not dry_run and users_dir.is_dir() and not any(users_dir.iterdir()):
+        users_dir.rmdir()
+    return done
 
 
 def is_env_owner() -> bool:
@@ -137,6 +202,12 @@ CREATE TABLE IF NOT EXISTS auth.login_failures (
     at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS login_failures_at_idx ON auth.login_failures (at);
+-- Settings for the whole server (admins only): the AI models and the Kubernetes nodes
+CREATE TABLE IF NOT EXISTS auth.server_settings (
+    key        TEXT PRIMARY KEY,
+    value      JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS auth.signups (
     id        SERIAL PRIMARY KEY,
     username  TEXT NOT NULL,

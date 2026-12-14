@@ -392,12 +392,26 @@ def list_defaults(p: dict | None = None) -> dict:
             "remote": bool(d.get("remote")), "source": d.get("source") if d.get("source") in SOURCES else ""}
 
 
+def _logins() -> list[dict]:
+    """This account's job-site sign-ins (Profile -> Site sign-ins)."""
+    rows = db.query("SELECT * FROM site_logins ORDER BY site")
+    creds = saved_credentials()
+    for r in rows:
+        r["has_password"] = all(credentials(r["site"]))
+        r["saved"] = creds.get(r["site"])
+    return rows
+
+
+def _logins_done(msg: str = "") -> RedirectResponse:
+    return RedirectResponse("/profile" + (f"?msg={urllib.parse.quote(msg)}" if msg else "") + "#logins", status_code=303)
+
+
 def _commute_ctx(p: dict) -> dict:
     gs = geo.settings(p)
     point = geo.locate(gs["home"], online=True) if gs["home"] else None
     return {"commute": gs, "home_found": point is not None, "defaults": list_defaults(p), "sorts": SORTS,
             "sources": SOURCES, "doc_defaults": documents.doc_defaults(p), "ai_ready": ai.describe()["ready"],
-            "overnight": prep.settings(p), "prep_status": prep.status()}
+            "overnight": prep.settings(p), "prep_status": prep.status(), "logins": _logins(), "vault_ok": vault.available()}
 
 
 @app.get("/profile", response_class=HTMLResponse)
@@ -680,14 +694,9 @@ def settings(request: Request, saved: str = ""):
     env_token = bool(users.is_env_owner() and os.environ.get("TELEGRAM_BOT_TOKEN"))
     token = tg.get("botToken") or ""
     tg["tokenHint"] = "set in .env" if env_token else (f"…{token[-6:]}" if token else "")
-    logins = db.query("SELECT * FROM site_logins ORDER BY site")
-    creds = saved_credentials()
-    for r in logins:
-        r["has_password"] = all(credentials(r["site"]))
-        r["saved"] = creds.get(r["site"])
     return render(request, "settings.html", saved=saved, crit=db.get_setting("criteria"),
                   sched=db.get_setting("schedule"), limits=db.get_setting("limits"), gm=db.get_setting("gmail"),
-                  gmail_ok=gmail.available(), tg=tg, logins=logins,
+                  gmail_ok=gmail.available(), tg=tg,
                   searches=db.query("SELECT * FROM saved_searches ORDER BY site, name"),
                   watch=db.query("SELECT * FROM watch ORDER BY name"),
                   claude_key=bool(os.environ.get("ANTHROPIC_API_KEY")), vault_ok=vault.available(),
@@ -719,7 +728,7 @@ def save_criteria(queries: str = Form(""), exclude_words: str = Form(""), exclud
 
 
 @app.post("/settings/schedule")
-def save_schedule(cron: str = Form(...), timezone: str = Form(""), email_cron: str = Form(""),
+def save_schedule(request: Request, cron: str = Form(...), timezone: str = Form(""), email_cron: str = Form(""),
                   linkedin_detail: int = Form(40), posting_checks: int = Form(40), detail_per_site: int = Form(15),
                   spacing: float = Form(1.5)):
     from croniter import croniter
@@ -735,8 +744,9 @@ def save_schedule(cron: str = Form(...), timezone: str = Form(""), email_cron: s
         except ValueError as e:
             raise HTTPException(400, str(e))
     db.set_setting("schedule", {"cron": cron.strip(), "emailCron": email_cron, "timezone": timezone.strip()})
-    db.update_setting("limits", linkedinDetailFetches=linkedin_detail, postingChecks=posting_checks,
-                      detailFetchesPerSite=detail_per_site, linkedinSpacingSeconds=spacing)
+    if (request.state.user or {}).get("is_admin"):          # scan limits are for admins
+        db.update_setting("limits", linkedinDetailFetches=linkedin_detail, postingChecks=posting_checks,
+                          detailFetchesPerSite=detail_per_site, linkedinSpacingSeconds=spacing)
     return done("schedule")
 
 
@@ -784,27 +794,34 @@ def telegram_test():
 @app.post("/settings/logins/{site}")
 def save_login(site: str, enabled: str = Form(""), mode: str = Form("session")):
     db.execute("UPDATE site_logins SET enabled=%s, mode=%s WHERE site=%s", (bool(enabled), mode, site))
-    return done("logins")
+    return _logins_done(f"{site.title()} sign-in saved.")
 
 
 @app.post("/settings/ai")
-def save_ai(writing: str = Form(""), sorting: str = Form("")):
-    db.update_setting("ai", writing=writing.strip(), sorting=sorting.strip())
+def save_ai(request: Request, writing: str = Form(""), sorting: str = Form("")):
+    _admin_only(request)
+    db.update_server_setting("ai", writing=writing.strip(), sorting=sorting.strip())
     return done("ai")
 
 
-@app.post("/settings/ai/cluster")
-def save_ai_cluster(k8s: str = Form(""), nodes: str = Form(""), fallback: str = Form("")):
-    """Run on Kubernetes: the switch, the node list and the fallback to OLLAMA_URL."""
-    import re as _re
+def _admin_only(request: Request) -> None:
+    """Server settings (the AI models and the Ollama servers) are for admins."""
+    if not (request.state.user or {}).get("is_admin"):
+        raise HTTPException(403, "Only admins can change the server's AI settings.")
 
-    clean = [ai._clean(n) for n in _re.split(r"[\s,]+", nodes) if ai._clean(n)]
-    db.update_setting("ai", k8s=k8s == "1", nodes=list(dict.fromkeys(clean)), fallback=fallback == "1")
+
+@app.post("/settings/ai/cluster")
+def save_ai_cluster(request: Request, k8s: str = Form(""), nodes: str = Form(""), fallback: str = Form("")):
+    """Run on Kubernetes: the switch, the node list and the fallback to OLLAMA_URL (for the whole server)."""
+    _admin_only(request)
+    clean = [ai._clean(n) for n in re.split(r"[\s,]+", nodes) if ai._clean(n)]
+    db.update_server_setting("ai", k8s=k8s == "1", nodes=list(dict.fromkeys(clean)), fallback=fallback == "1")
     return done("k8s")
 
 
 @app.post("/settings/ai/test")
-def ai_test(task: str = Form("sorting")):
+def ai_test(request: Request, task: str = Form("sorting")):
+    _admin_only(request)
     ok, msg = ai.test(task if task in ai.TASKS else "sorting")
     return RedirectResponse(f"/settings?saved=ai-test:{'ok' if ok else 'fail'}:{urllib.parse.quote(msg)}#ai",
                             status_code=303)
@@ -815,12 +832,12 @@ def save_site_credentials(site: str, action: str = Form("save"), email: str = Fo
     _site(site)
     if action == "forget":
         forget_credentials(site)
-        return done("logins")
+        return _logins_done(f"Forgot the saved {site.title()} login.")
     try:
         save_credentials(site, email, password or None)
     except (ValueError, vault.VaultError) as e:
-        return RedirectResponse(f"/settings?saved=logins-failed:{urllib.parse.quote(str(e)[:150])}#logins", status_code=303)
-    return done("logins")
+        return _logins_done(f"Login not saved: {str(e)[:150]}")
+    return _logins_done(f"Saved your {site.title()} login.")
 
 
 @app.post("/settings/searches")
@@ -1198,6 +1215,137 @@ async def api_job_status(job_id: str, request: Request):
         db.execute("INSERT INTO apps (id, job_id, company, title) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                    (job_id, job_id, job["company"], job["title"]))
     return {"id": job_id, "status": status}
+
+
+# ---- the Chrome extension (Auto apply in your own browser; Himalayas for now) --------------------------------
+def _ext_job(job_id: str) -> dict:
+    job = db.query_one("SELECT id, title, company, url, board_url, source, status FROM jobs WHERE id=%s", (job_id,))
+    if not job:
+        raise HTTPException(404, "That job isn't in Job Finder.")
+    job["has_employer_link"] = "himalayas.app/" not in (job["url"] or "")
+    return job
+
+
+@app.get("/go/{job_id}", response_class=HTMLResponse)
+def go(request: Request, job_id: str):
+    """Opens a job in your own browser for the extension: it notes the tab, then the page moves on to the job."""
+    job = _ext_job(job_id)
+    return templates.TemplateResponse(request, "go.html", {"job": job})
+
+
+@app.get("/api/ext/ping")
+def ext_ping(request: Request):
+    return {"ok": True, "user": request.state.user["username"]}
+
+
+@app.get("/api/ext/job/{job_id}")
+def ext_job(job_id: str):
+    return _ext_job(job_id)
+
+
+@app.post("/api/ext/job/{job_id}/link")
+async def ext_link(job_id: str, request: Request):
+    """The employer's application link the extension read off the Himalayas page in your browser."""
+    _ext_job(job_id)
+    link = str((await request.json()).get("link") or "").strip()
+    if not re.match(r"^https?://", link) or "himalayas.app/" in link:
+        raise HTTPException(400, "That isn't an employer link.")
+    db.execute("UPDATE jobs SET board_url=COALESCE(board_url, url), url=%s, link_checked_at=now() WHERE id=%s",
+               (link, job_id))
+    return _ext_job(job_id)
+
+
+@app.post("/api/ext/job/{job_id}/prepare")
+def ext_prepare(job_id: str):
+    """Makes sure the résumé (and cover letter) exist, the way your Profile defaults say; poll until ready."""
+    _ext_job(job_id)
+    have = documents.get_resume(job_id)
+    t = documents.task(job_id, "package") or {}
+    if have and t.get("state") != "running":
+        return {"state": "ready", "cover": bool(have.get("cover_letter"))}
+    if t.get("state") == "error":
+        return {"state": "error", "error": t.get("error", "")}
+    if t.get("state") != "running":
+        if not documents.has_profile():
+            return {"state": "error", "error": "Fill in your Profile first: résumés start from it."}
+        documents.start(job_id, "package")
+        t = documents.task(job_id, "package") or {}
+    return {"state": "running", "step": t.get("step", "")}
+
+
+@app.get("/api/ext/job/{job_id}/files")
+def ext_files(job_id: str):
+    """The résumé and cover letter as Word files, for the extension to attach to the form."""
+    import base64
+
+    job = _ext_job(job_id)
+    r = documents.get_resume(job_id)
+    if not r:
+        raise HTTPException(409, "No résumé for this job yet.")
+    out = {"resume": {"name": documents.filename("resume", job),
+                      "b64": base64.b64encode(documents.resume_docx(r["resume"])).decode()}, "cover": None}
+    if r.get("cover_letter"):
+        out["cover"] = {"name": documents.filename("cover", job),
+                        "b64": base64.b64encode(documents.text_docx("Cover letter", r["cover_letter"])).decode(),
+                        "text": r["cover_letter"]}
+    return out
+
+
+@app.post("/api/ext/job/{job_id}/match")
+async def ext_match(job_id: str, request: Request):
+    """Answers for the form fields on the page, from your Profile, learned answers and this job's questions.
+    Required ones it can't answer are recorded in Learned answers, waiting for you."""
+    _ext_job(job_id)
+    body = await request.json()
+    known = apply.known_answers(job_id)
+    answers, unknown = {}, []
+    for f in body.get("fields") or []:
+        kind, label = str(f.get("kind") or "text"), str(f.get("label") or "")[:300]
+        options = [str(o)[:200] for o in f.get("options") or []][:80]
+        fid = str(f.get("id"))
+        if kind == "file":
+            continue
+        ans = None if kind == "checkbox" else apply.answer_for(label, kind, known, {}, options)
+        if ans is not None and options:
+            ans = apply.pick_option(ans, options)
+        if ans:
+            answers[fid] = ans
+        elif f.get("required"):
+            unknown.append(fid)
+            if label:
+                apply.record_question(label, kind, options, job_id)
+    return {"answers": answers, "unknown": unknown}
+
+
+@app.post("/api/ext/job/{job_id}/learn")
+async def ext_learn(job_id: str, request: Request):
+    b = await request.json()
+    if b.get("label") and b.get("answer") not in (None, ""):
+        apply.learn(str(b["label"])[:300], str(b.get("kind") or "text"), [str(o) for o in b.get("options") or []][:80],
+                    str(b["answer"])[:4000], job_id)
+    return {"ok": True}
+
+
+@app.post("/api/ext/job/{job_id}/applied")
+def ext_applied(job_id: str):
+    job = _ext_job(job_id)
+    db.execute("UPDATE jobs SET prev_status=status, status='applied', status_at=now() WHERE id=%s AND status <> 'applied'",
+               (job_id,))
+    db.execute("INSERT INTO apps (id, job_id, company, title, notes) VALUES (%s,%s,%s,%s,'Sent with the Chrome extension') "
+               "ON CONFLICT DO NOTHING", (job_id, job_id, job["company"], job["title"]))
+    return {"ok": True}
+
+
+@app.get("/extension/jobfinder-chrome.zip")
+def extension_zip(request: Request):
+    """The Chrome extension, set up for this server with a new API key of its own (see Account to revoke it)."""
+    from .. import extension
+
+    base = extension.public_base(request)
+    key = users.create_api_key(request.state.user["id"], f"Chrome extension ({clock.fmt(clock.now(), '%b %d %H:%M', False)})")
+    data = extension.build_zip(base, key)
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="jobfinder-chrome.zip"'})
 
 
 @app.get("/api/followups")

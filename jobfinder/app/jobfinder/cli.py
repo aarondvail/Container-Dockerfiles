@@ -15,6 +15,7 @@
   passwd <name>          set an account's password (signs out its sessions)
   unlock [name]          clear failed-login lockouts (all accounts, or one)
   import <file|->        import the JSON exported from the Claude-hosted Job Finder page into an account
+  migrate-data [--dry-run]   move every account's files into DATA/accounts/<username> (safe to run again)
 
   Commands that work on one account's data (scan, signin, cookies, check-login, gmail-auth, telegram-*)
   take --user <name>; without it they use ADMIN_USER.
@@ -183,6 +184,15 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd in ("users", "adduser", "passwd"):
         return account_command(cmd, args)
+    if cmd == "migrate-data":
+        dry = "--dry-run" in args
+        steps = users.migrate_data(dry_run=dry)
+        for s in steps:
+            print(s)
+        print(("Nothing to move: every account already uses accounts/<username>." if not steps else
+               f"{len(steps)} item(s) {'would be' if dry else 'were'} moved or skipped.") +
+              (" (dry run: nothing changed)" if dry else ""))
+        return 0
     user = users.get_user(who) if who else users.default_user()
     if user is None:
         print(f"No account called {who}." if who else
@@ -196,7 +206,7 @@ def account_command(cmd: str, args: list[str]) -> int:
     if cmd == "users":
         for u in users.list_users():
             flags = ", ".join(f for f, on in (("admin", u["is_admin"]), ("disabled", u["disabled"])) if on)
-            print(f"{u['username']:<24} {flags or 'user':<16} schema={u['schema_name']:<10} "
+            print(f"{u['username']:<24} {flags or 'user':<16} folder=accounts/{users.folder_name(u['username']):<20} "
                   f"last login {u['last_login_at']:%Y-%m-%d %H:%M}" if u["last_login_at"] else
                   f"{u['username']:<24} {flags or 'user':<16} schema={u['schema_name']:<10} never logged in")
         return 0

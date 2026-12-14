@@ -89,13 +89,13 @@ def test_saved_site_passwords(fresh_db, monkeypatch):
     monkeypatch.delenv("JOBFINDER_SECRET_KEY", raising=False)
     a = login(TestClient(__import__("jobfinder.web.main", fromlist=["app"]).app))
     r = a.post("/settings/credentials/himalayas", data={"email": "me@x.com", "password": "pw1"}, follow_redirects=False)
-    assert "logins-failed" in r.headers["location"]                    # no key, no saved password
+    assert "Login%20not%20saved" in r.headers["location"]              # no key, no saved password
     monkeypatch.setenv("JOBFINDER_SECRET_KEY", "k" * 32)
     a.post("/settings/credentials/himalayas", data={"email": "me@x.com", "password": "pw1"})
     row = db.query_one("SELECT * FROM site_credentials WHERE site='himalayas'")
     assert row["email"] == "me@x.com" and "pw1" not in row["password_enc"]
     assert logins.credentials("himalayas") == ("me@x.com", "pw1")
-    page = a.get("/settings").text
+    page = a.get("/profile").text
     assert "me@x.com + password" in page and "pw1" not in page and "Himalayas" in page
     a.post("/settings/credentials/himalayas", data={"email": "new@x.com", "password": ""})   # keeps the password
     assert logins.credentials("himalayas") == ("new@x.com", "pw1")

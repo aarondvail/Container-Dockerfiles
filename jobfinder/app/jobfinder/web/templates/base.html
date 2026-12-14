@@ -40,7 +40,7 @@
 </head>
 <body>
 <header>
-  <a href="/" class="brand" title="Vail Job Finder"><img src="/static/logo-144.png" alt="Vail Job Finder" width="68" height="72"></a>
+  <a href="/" class="brand" title="Vail Job Finder"><img src="/static/logo-144.png" alt="Vail Job Finder" width="69" height="72"></a>
   <nav aria-label="Main">
   <a href="/" class="{{ 'on' if request.url.path == '/' or request.url.path.startswith('/jobs') }}">Jobs</a>
   <a href="/followups" class="{{ 'on' if request.url.path.startswith('/followups') }}">Follow-ups{% if open_followups %} ({{ open_followups }}){% endif %}</a>
@@ -60,5 +60,12 @@
 <main>
 {% block body %}{% endblock %}
 </main>
+<script>
+  // Himalayas jobs: Auto apply runs in this browser when the Job Finder extension is installed (Profile -> Chrome extension).
+  document.addEventListener("click", e => {
+    const a = e.target.closest && e.target.closest("a.auto-apply[data-go]");
+    if (a && a.dataset.go && document.documentElement.dataset.jfExtension === "1") a.href = a.dataset.go;
+  }, true);
+</script>
 </body>
 </html>

@@ -59,7 +59,7 @@ def test_switch_off_uses_only_ollama_url(fresh_db, ollamas):
     from jobfinder import ai
 
     main, a, b = ollamas
-    fresh_db.update_setting("ai", nodes=[a.url, b.url], k8s=False)      # nodes listed, box not ticked
+    fresh_db.update_server_setting("ai", nodes=[a.url, b.url], k8s=False)      # nodes listed, box not ticked
     assert not ai.cluster_on() and ai.capacity() == 1
     for _ in range(3):
         ai.complete_json("hi", task="sorting")
@@ -70,7 +70,7 @@ def test_switch_on_spreads_and_fails_over(fresh_db, ollamas):
     from jobfinder import ai
 
     main, a, b = ollamas
-    fresh_db.update_setting("ai", nodes=[a.url, b.url], k8s=True)
+    fresh_db.update_server_setting("ai", nodes=[a.url, b.url], k8s=True)
     assert ai.cluster_on() and ai.capacity() == 2
     from jobfinder import users
     me = users.current.get()
@@ -96,10 +96,10 @@ def test_no_nodes_falls_back_or_says_so(fresh_db, ollamas):
 
     main, a, b = ollamas
     a.models = ("llama3.1:8b",); b.models = ()                         # neither has the writing model
-    fresh_db.update_setting("ai", nodes=[a.url, b.url], k8s=True, fallback=True)
+    fresh_db.update_server_setting("ai", nodes=[a.url, b.url], k8s=True, fallback=True)
     ai.complete_json("hi", task="writing")
     assert main.hits == 1                                               # fell back to OLLAMA_URL
-    fresh_db.update_setting("ai", fallback=False)
+    fresh_db.update_server_setting("ai", fallback=False)
     with pytest.raises(RuntimeError, match="No Kubernetes node"):
         ai.complete_json("hi", task="writing")
 

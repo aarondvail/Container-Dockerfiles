@@ -51,11 +51,12 @@ def server_model(task: str) -> str:
 
 
 def account_models() -> dict:
-    """This account's own picks from Settings -> AI ({"writing": "", "sorting": ""}; empty = server default)."""
+    """The server's AI settings from Settings -> AI, set by admins for everyone: models per task ("" = the
+    JobFinder.env default) and the Kubernetes switch and nodes."""
     try:
         from . import db
 
-        return db.get_setting("ai") or {}
+        return db.get_server_setting("ai") or {}
     except Exception:
         return {}
 
