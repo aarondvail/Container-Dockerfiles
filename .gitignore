@@ -26,3 +26,6 @@ hs_err_pid*
 .env
 *.env
 ots-owntracks-bridge/config.yaml
+
+# OS Specific junk
+.DS*
