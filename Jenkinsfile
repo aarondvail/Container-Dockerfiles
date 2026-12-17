@@ -3,7 +3,7 @@
 def NEXUS_BRANCHES = ['sharebox', 'jobfinder']
 
 // Branches versioned by build date (yyyyMMdd) instead of an upstream release.
-def DATE_VERSION_BRANCHES = ['dnsmasq', 'ots-ot-bridge', 'sharebox', 'youtube-dl', 'jobfinder']
+def DATE_VERSION_BRANCHES = ['dnsmasq', 'ots-ot-bridge', 'sharebox', 'youtube-dl', 'jobfinder', 'wins']
 
 pipeline {
     environment {
